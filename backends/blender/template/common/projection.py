@@ -163,7 +163,18 @@ _default = None
 
 
 def projection(**kw) -> Projection:
-    """默认机位的 Projection 单例（kw 只在需要非默认机位时传）。"""
+    """默认机位的 Projection 单例（kw 只在需要非默认机位时传）。
+
+    ⚠ **场景脚本不要用这个工厂**，用 `TimedScene.proj()`。
+    本工厂读不到 Blender 的相机——它只能返回硬编码默认机位 (0,-7.2,0.9)。
+    它的用途是「没有 Blender 环境」的纯数学测试（test_projection.py）。
+
+    曾经有个场景这样绕：给 `projection._default` 赋值一个非默认机位，
+    想让 `proj()` 跟着变。`TimedScene.proj()` 现在读真实相机，
+    **这种钉单例的写法会静默失效**——不抛异常，只是构图悄悄偏掉
+    （实测 OB08：相机仍在 7.2、坐标按 6.6 算，主体整体偏小 5.44%→6.51%）。
+    改机位就老老实实改 `scene.camera.location`。
+    """
     global _default
     if kw:
         return Projection(**kw)
