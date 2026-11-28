@@ -32,52 +32,83 @@ EEVEE_PREVIEW_SAMPLES = 16
 CYCLES_SAMPLES = 64
 CYCLES_PREVIEW_SAMPLES = 16
 
-# ---- 字号（Blender 文字对象的 size 是世界单位；用相机机位换算到屏幕高度）----
-# 约定：相机默认在 (0, -7.2, 0) 看向原点，focal 50mm，此时
-#   文字 size（世界单位）× 投影系数 ≈ 屏幕像素高度。
-# 实测（1280×720、上述机位）：size 0.5 ≈ 92px、size 1.0 ≈ 183px。
-# 所以「字幕 44px」≈ size 0.24；「标题 96px」≈ size 0.53。
-# 详见 reference/style-guide.md §机位与字号的换算表。
-FONT_TITLE = 0.53      # ≈96px
-FONT_LABEL = 0.44      # ≈80px
-FONT_TEXT = 0.35       # ≈63px
-FONT_SMALL = 0.26      # ≈47px
-FONT_SUBTITLE = 0.24   # ≈44px（对齐 remotion 字幕规范）
+# ---- 字号：**按屏幕墨迹像素给定**，不再用世界单位 ----
+# ⚠ V1 曾给 FONT_TITLE=0.53「≈96px」这类世界单位常量，并假设世界 y 是屏幕
+#   竖直轴。两处都错（2026-11-28 三个并行 agent 各自独立撞上，实测见
+#   common/projection.py 头注释）：
+#   1. 世界 y 是**景深**，竖直轴是 z；
+#   2. 文字默认平躺在 XY 平面，法线与相机视线夹角 86.3°，掠射把字形压扁
+#      14.4 倍（size=0.53 的「国」平躺 8px / 立起 115px）。
+# 所以字号一律按 **想要的屏幕墨迹像素** 表达，由 projection.ink_height() 换算：
+#     size = projection().ink_height(96)   # 想要 96px 墨迹
+# 下面这些常量保留给「已按立起标定」的场景继续用（数值是按立起实测反推的）：
+INK_TITLE = 96         # 标题墨迹高（px）
+INK_LABEL = 80         # 标签
+INK_TEXT = 63          # 正文
+INK_SMALL = 47         # 小标注
+INK_SUBTITLE = 44      # 字幕（对齐 remotion 字幕规范）
+
+# 兼容旧代码的世界单位字号（= projection().ink_height(对应像素) 的近似值）
+FONT_TITLE = 0.416     # ≈96px 墨迹
+FONT_LABEL = 0.347     # ≈80px
+FONT_TEXT = 0.273      # ≈63px
+FONT_SMALL = 0.204      # ≈47px
+FONT_SUBTITLE = 0.191   # ≈44px
 
 # ---- 相机默认机位 ----
 # 约定所有场景共用一套「正面机位」，让不同 agent 写的场景拼在一起风格统一。
+# ⚠ 这些值必须与 common/projection.py 的 DEFAULT_CAM_* 一致；改任何一项，
+#   projection 的换算表全部失效，需重跑标定探针。
 CAM_LOC = (0.0, -7.2, 0.9)          # 略高于原点，俯一点
 CAM_ROT = (1.507, 0.0, 0.0)         # radians(86.4°)：看向原点略向下
 CAM_FOCAL = 50.0                    # mm，与 remotion 的透视直觉接近
 
-# ---- 字幕带（世界坐标 y）----
-# remotion 端字幕带 y637–690（左上原点），字幕墨迹应落在其中。
-# 默认相机机位（CAM_LOC/CAM_ROT/focal 50mm）下**实测标定**（2026-11-28，
-# Blender 5.3.0，size 0.24 ≈ 44px 墨迹高）：
-#     y=-3.35 -> px 658-682     y=-3.50 -> px 660-684   ← 采用
-#     y=-3.55 -> px 666-690     y=-3.65 -> px 676-702   y=-3.75 -> px 688-716
-# 取 SUBTITLE_Y = -3.50：墨迹 660–684 居中于 637–690。
-# ⚠ 相机机位/focal 一变这个值就失效——改机位必须重新标定（still.sh 出图量墨迹行）。
-SUBTITLE_Y = -3.50
+# ---- 版式：**全部按屏幕像素**（左上原点），不用世界坐标 ----
+# 详见 common/projection.py 的 CONTENT_* / SUBTITLE_* 常量。
+# 旧版这里的 SUBTITLE_Y / SAFE_TOP_Y / SAFE_BOTTOM_Y 把景深当竖直轴，
+# 已废弃，仅保留为「在 y=0 平面上落到该屏幕行所需的世界 z」，供老代码过渡：
+#     SUBTITLE_Y = projection().row_to_depth_offset(663) ≈ -0.80
+# 实测（y=0 平面，解析公式与 Blender world_to_camera_view 误差 <0.005px）：
+subtitle_z = -0.806          # 第 663 行的 z（字幕墨迹中心）
+safe_top_z = 1.528           # 第 90 行的 z（内容上界）
+safe_bottom_z = -0.669       # 第 630 行的 z（内容下界）
+center_z = 0.440             # 第 360 行的 z（画面竖直中心）
 
-# ---- 世界 y → 屏幕 px 的标定表（实测，x=0 竖直线）----
-# 相机 (0,-7.2,0.9) rot 86.4° focal 50mm @1280x720：
-#   y=-4.00->680  -3.50->625  -3.00->583  -2.50->549  -2.00->522
-#   y=-1.50->500  -1.00->481  -0.50->465   0.00->451  +0.50->439
-#   y=+1.00->428  +1.50->419  +2.00->411  +2.40->405
-# 内容安全区（不压字幕带 637–690）：y ∈ [+2.4, -3.0] → px 405–583
-SAFE_TOP_Y = 2.40       # px 405，标题位置
-SAFE_BOTTOM_Y = -3.00   # px 583，内容下界（字幕带上边 637 之上留 54px）
-CENTER_Y = 0.00         # px 451，画面中心
+# ⚠ 下面三个是 V1 的错误常量，**新场景不要用**；保留只为不让旧场景文件报错。
+SUBTITLE_Y = -3.50
+SAFE_TOP_Y = 2.40
+SAFE_BOTTOM_Y = -3.00
+CENTER_Y = 0.00
 
 # ---- 材质速查 ----
+def _bsdf(mat):
+    """取材质的 Principled BSDF 节点。
+
+    ⚠ 必须按 **type** 取，不能按名字取：界面语言是 zh_HANS 时节点叫
+    「原理化 BSDF」，`nodes.get("Principled BSDF")` 返回 None，
+    后续解引用直接 AttributeError（Blender 5.3.0 实测，本机默认 zh_HANS）。
+    """
+    for n in mat.node_tree.nodes:
+        if n.type == "BSDF_PRINCIPLED":
+            return n
+    raise RuntimeError(f"材质 {mat.name} 没有 Principled BSDF 节点")
+
+
+def _bg_node(world):
+    """取世界节点的 Background。同 _bsdf：zh_HANS 下叫「背景」。"""
+    for n in world.node_tree.nodes:
+        if n.type == "BACKGROUND":
+            return n
+    raise RuntimeError(f"世界 {world.name} 没有 Background 节点")
+
+
 def principled(name: str, color=WHITE, roughness=0.5, metallic=0.0,
                emission=None, emission_strength=0.0):
     """建一个 Principled BSDF 材质（Blender 4.x/5.x 的 emission 输入名是
     'Emission Color'，3.x 是 'Emission'——两个都试，取存在的那个）。"""
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
-    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    bsdf = _bsdf(mat)
     bsdf.inputs["Base Color"].default_value = color
     bsdf.inputs["Roughness"].default_value = roughness
     bsdf.inputs["Metallic"].default_value = metallic
@@ -88,6 +119,11 @@ def principled(name: str, color=WHITE, roughness=0.5, metallic=0.0,
     return mat
 
 
+def set_emission(mat, strength: float):
+    """直接改材质自发光强度（打关键帧用：动作原语只覆盖 loc/rot/scale）。"""
+    _bsdf(mat).inputs["Emission Strength"].default_value = strength
+
+
 def black_world(strength: float = 0.0):
     """纯黑世界底（对齐 remotion 的 --bg #000000）。
 
@@ -96,9 +132,22 @@ def black_world(strength: float = 0.0):
     """
     world = bpy.data.worlds.new("world_black")
     world.use_nodes = True
-    bg = world.node_tree.nodes["Background"]
+    bg = _bg_node(world)
     bg.inputs[0].default_value = BLACK
     bg.inputs[1].default_value = strength
     return world
+
+
+def standard_view_transform():
+    """把 view_transform 改成 Standard。
+
+    ⚠ Blender 5.x 默认 AgX 色调映射会**降饱和**：紫 emission 的 B−R 从 16
+    掉到 2，紫色肉眼不可辨（实测）。remotion/manim 后端是 sRGB 直出，
+    这里对齐成 Standard 才能保证三个后端的强调色一致。
+    """
+    try:
+        bpy.context.scene.view_settings.view_transform = "Standard"
+    except (AttributeError, TypeError):
+        pass
 
 

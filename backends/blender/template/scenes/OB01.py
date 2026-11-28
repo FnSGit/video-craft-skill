@@ -41,25 +41,30 @@ class OB01(TimedScene):
         f2 = tl.frame_of("S02")
         f_end = tl.end_of("S02")
 
-        # 标题（片头 lead 期间就在）
-        title = self.text("一个立方体", name="title", loc=(0, 2.4, 0),
-                          size=style.FONT_TITLE, color=style.WHITE)
+        # ⚠ 所有文字都用 caption()：位置与字号**按屏幕像素**给。
+        #   不要用 text(loc=世界坐标)——世界 y 是景深不是竖直轴，
+        #   且文字默认平躺会被掠射压扁 14.4 倍（实测，见 common/projection.py）。
+        # 标题：屏幕第 110 行（内容上界附近），墨迹 96px
+        title = self.caption("一个立方体", name="title", px=640, py=145,
+                             ink=style.INK_TITLE, color=style.WHITE)
         self.show(title, until=f2)
         self.breathe(title, until=f_end, amount=0.02, period=70)
 
         # 主体：立方体（居中，1.4 世界单位 ≈ 画面 60% 高）
-        cube = self.cube("cube", loc=(0, 0, 0), size=1.4,
+        # 立方体是 3D 物体，用世界坐标是对的；只有文字需要按像素排版
+        cube = self.cube("cube", loc=(0, 0, 0.3), size=1.4,
                          color=style.WHITE, emission=style.PURPLE,
                          emission_strength=0.6)
         self.show(cube, until=f2)
 
         # S02 期间：立方体**位移 + 缩放**展示（不用旋转——轴对称旋转不可见）
-        self.move(cube, to=(1.2, 0, 0), until=f_end, frames=60)
+        self.move(cube, to=(1.2, 0, 0.3), until=f_end, frames=60)
         self.breathe(cube, until=f_end, amount=0.04, period=50)
 
-        # 标签 + 持续呼吸
-        label = self.text("90 度", name="label", loc=(0, style.SAFE_BOTTOM_Y + 0.35, 0),
-                          size=style.FONT_LABEL, color=style.PURPLE)
+        # 标签：屏幕第 600 行（内容下界 630 之上），墨迹 80px
+        label = self.caption("90 度", name="label", px=640, py=580,
+                             ink=style.INK_LABEL, color=style.PURPLE,
+                             emission=style.PURPLE, emission_strength=1.5)
         self.show(label, until=f_end)
         self.breathe(label, until=f_end, amount=0.06, period=45)
 

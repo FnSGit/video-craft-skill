@@ -127,6 +127,9 @@ class TimedScene:
                                                    else style.EEVEE_RENDER_SAMPLES)
         # 世界黑底（EEVEE 下纯黑；Cycles 下给一点环境光，否则金属全黑）
         self.scene.world = style.black_world(0.0 if self.VC_ENGINE != "cycles" else 0.35)
+        # Blender 5.x 默认 AgX 会降饱和（紫 emission 的 B−R 从 16 掉到 2，
+        # 肉眼不可辨），改成 Standard 与 remotion/manim 的 sRGB 直出对齐。
+        style.standard_view_transform()
 
     # ---------- 时间轴 ----------
     def timeline(self) -> Timeline:
@@ -230,6 +233,124 @@ class TimedScene:
         ob.data.materials.append(
             style.principled(name + "_mat", color, 0.5, 0.0, emission, emission_strength)
         )
+        return ob
+
+    # ---------- 屏幕像素排版（推荐用这些，不要用 text(loc=世界坐标)）----------
+    # ⚠ 文字默认躺在 XY 平面（法线 +Z），默认机位视线 ≈ +Y，夹角 86.3°，
+    #   掠射把字形压扁 14.4 倍（size=0.53 的「国」平躺 8px / 立起 115px，实测）。
+    #   所以凡是要给观众看的文字都必须立起：rotation_euler=(π/2, 0, 0)。
+    #   下面这些方法把「立起 + 按屏幕像素定位 + 按墨迹像素定字号」一次做完。
+
+    def proj(self):
+        """默认机位的投影换算器（common/projection.py）。"""
+        from . import projection
+        return projection.projection()
+
+    def caption(self, body, name="caption", px=640, py=360, ink=None,
+                color=style.WHITE, emission=None, emission_strength=0.0,
+                depth_y=0.0, align_x="CENTER", align_y="CENTER",
+                band=None, check=True):
+        """立起并正对相机的文字，**位置与字号都按屏幕像素给**。
+
+        px / py : 屏幕像素位置（左上原点）。`py` 是**墨迹中心行**。
+        ink     : 想要的墨迹高（px）；省略则用 style.INK_LABEL
+        band    : 允许的屏幕行范围 (top, bottom)。默认按内容/字幕自动选。
+                  `check=True` 时越界**抛异常**——故意做成硬失败，否则标题
+                  被画面裁掉却没人发现（实测踩过：py=110 + 96px 墨迹，
+                  上边到第 62 行，越过内容上界 90 共 28px）。
+        """
+        import math
+        from . import projection
+        p = self.proj()
+        ink = style.INK_LABEL if ink is None else ink
+        if band is None:
+            band = ((projection.SUBTITLE_TOP_PX, projection.SUBTITLE_BOTTOM_PX)
+                    if py >= projection.SUBTITLE_TOP_PX
+                    else (projection.CONTENT_TOP_PX, projection.CONTENT_BOTTOM_PX))
+        if check and band:
+            top, bottom = py - ink / 2.0, py + ink / 2.0
+            if top < band[0] or bottom > band[1]:
+                raise ValueError(
+                    f"caption({body!r}) 墨迹 {top:.0f}-{bottom:.0f} 行越界 "
+                    f"{band[0]}-{band[1]}（py={py}, ink={ink}）"
+                    f"—— py 应在 {band[0] + ink / 2:.0f}..{band[1] - ink / 2:.0f} 之间")
+        size = p.ink_height(ink, depth_y=depth_y)
+        # ⚠ em 框中心 ≠ 墨迹中心：align_y="CENTER" 对齐的是 **em 框**，
+        #   而 CJK 字形的墨迹在 em 框里偏上，导致墨迹中心比 em 中心高。
+        #   实测（默认机位）：请求 py=145/ink=96，不补偿时墨迹落 83–187，
+        #   中心 135 行 —— 比目标高 10px。所以要把对象**往下**挪：
+        #   多字 CJK 的偏移动量稳定在 ≈ +22×size px（row 增大 = 向下）。
+        #   「Hg」等有下伸部的拉丁字母反号（+15.7/size），混排以 CJK 为准。
+        row_offset = +22.0 * size
+        x, y, z = p.to_world(px, py + row_offset, depth_y)
+        ob = self.text(body, name=name, loc=(x, y, z), size=size,
+                       color=color, emission=emission,
+                       emission_strength=emission_strength,
+                       align_x=align_x, align_y=align_y)
+        ob.rotation_euler = (math.radians(90), 0.0, 0.0)
+        ob["vc_ink_px"] = ink
+        return ob
+
+    def plate(self, name="plate", px=640, py=360, w_px=400, h_px=200,
+              thickness=0.02, color=style.WHITE, emission=None,
+              emission_strength=0.0, depth_y=0.0):
+        """正对相机的薄板，**宽高按屏幕像素给**（卡片/面板/框）。
+
+        用 cube 做（不用 plane）——薄板有厚度，侧面能吃到一点光，
+        EEVEE 下不至于变成纯黑边。
+        """
+        p = self.proj()
+        ppu = p.px_per_unit(depth_y)
+        x, y, z = p.to_world(px, py, depth_y)
+        ob = self.cube(name, loc=(x, y, z), size=1.0, color=color,
+                       emission=emission, emission_strength=emission_strength)
+        ob.scale = (w_px / ppu, thickness, h_px / ppu)
+        return ob
+
+    def ball(self, name="ball", px=640, py=360, r_px=20.0,
+             color=style.WHITE, emission=None, emission_strength=0.0,
+             depth_y=0.0):
+        """正对相机方向看去直径为 r_px 的球（灯泡/节点标记）。"""
+        p = self.proj()
+        ppu = p.px_per_unit(depth_y)
+        x, y, z = p.to_world(px, py, depth_y)
+        bpy.ops.mesh.primitive_uv_sphere_add(
+            radius=r_px / ppu, location=(x, y, z))
+        ob = bpy.context.active_object
+        ob.name = name
+        ob.data.name = name
+        ob.data.materials.append(
+            style.principled(name + "_mat", color, 0.4, 0.0,
+                             emission, emission_strength))
+        return ob
+
+    def enter(self, ob, f_start, frames=20, final=1.0):
+        """从**指定绝对帧**起缩放入场（0→final）。
+
+        与 show() 的区别：show() 的 until 是"最晚出现帧"且终态强制 (1,1,1)，
+        没法表达错峰入场和非等比薄板。enter() 直接指定起点帧。
+        """
+        s = self.to_scene_frame(f_start)
+        ob.scale = (0.0, 0.0, 0.0)
+        ob.keyframe_insert(data_path="scale", frame=s)
+        ob.scale = (final, final, final)
+        ob.keyframe_insert(data_path="scale", frame=s + frames)
+        self._smooth(ob, "scale", s + frames)
+        self._set_tail(ob, s + frames)
+        return ob
+
+    def emis(self, ob, keys):
+        """给材质的自发光强度打关键帧：keys = [(绝对帧, 强度), ...]。
+
+        动作原语只覆盖 loc/rot/scale；发光强度是材质输入，必须在材质上打帧。
+        """
+        mat = ob.data.materials[0]
+        for f_abs, strength in keys:
+            style.set_emission(mat, strength)
+            mat.node_tree.keyframe_insert(
+                data_path='nodes["%s"].inputs["Emission Strength"].default_value'
+                          % style._bsdf(mat).name,
+                frame=self.to_scene_frame(f_abs))
         return ob
 
     # ---------- 动作原语（全部吃绝对帧号）-----
@@ -374,33 +495,47 @@ class TimedScene:
 
     # ---------- 字幕 ----------
     def _setup_subtitle(self):
-        """每帧按绝对帧号查 timeline，字幕文本变了就换 text 对象的 body。
+        """按 timeline 的帧区间显示字幕（每块一个常驻对象 + 可见性关键帧）。
 
-        Blender 的文本对象在帧间改 body 不会自动重算几何（对齐会漂），
-        所以做法是：每个不同的字幕块建一个常驻 text 对象，用可见性关键帧切换。
-        这里只切换 `hide_render`——比改 body 稳，且 QC 能从像素读出来。
+        ⚠ 两处 V1 缺陷已修（2026-11-28 实测）：
+        1. 旧实现用 `nodes["Principled BSDF"]` 按**名字**取节点——界面语言
+           zh_HANS 下节点叫「原理化 BSDF」，100% KeyError，任何场景都渲不出。
+           改按 type 取（style._bsdf）。
+        2. 旧实现让字幕**平躺**（法线 +Z，与相机视线夹角 86.3°），
+           实测墨迹只有 25px（期望 44px），且位置漂到字幕带之外。
+           改立起（rotation_euler=(π/2,0,0)）并按屏幕行 663 对齐。
+
+        Blender 的 Text 改 body 不会自动重算几何（对齐会漂），所以每块字幕
+        建一个常驻对象，用 hide_render 关键帧切换——比改 body 稳，
+        且 QC 能从像素读出来。
         """
+        import math
+        from . import projection
         self._sub_objs = {}
         tl = self.timeline()
+        p = self.proj()
+        sub_py = projection.SUBTITLE_BASELINE_PX
+        sub_size = p.ink_height(style.INK_SUBTITLE)
+
         seen = []
         for sb in tl.all("sub"):
             if sb.text in seen:
                 continue
             seen.append(sb.text)
-            ob = self.text(sb.text, name=f"sub_{len(seen)}", loc=(0, style.SUBTITLE_Y, 0),
-                           size=style.FONT_SUBTITLE, color=style.WHITE)
+            x, y, z = p.to_world(p.w / 2.0, sub_py)
+            ob = self.text(sb.text, name=f"sub_{len(seen)}", loc=(x, y, z),
+                           size=sub_size, color=style.WHITE)
             ob.data.align_x = "CENTER"
             ob.data.align_y = "CENTER"
-            # 黑边：Blender 文本没有 stroke，用一层稍大的黑字垫在后面
-            shadow = self.text(sb.text, name=f"sub_{len(seen)}_sh",
-                               loc=(0, style.SUBTITLE_Y, -0.02),
-                               size=style.FONT_SUBTITLE, color=style.BLACK)
+            ob.rotation_euler = (math.radians(90), 0.0, 0.0)
+            # 黑底投影：Blender text 没有 stroke，用一层黑字垫在后面
+            x2, y2, z2 = p.to_world(p.w / 2.0, sub_py + 3)
+            shadow = self.text(sb.text, name=f"sub_{len(seen)}_sh", loc=(x2, y2, z2),
+                               size=sub_size * 1.03, color=style.BLACK)
             shadow.data.align_x = "CENTER"
             shadow.data.align_y = "CENTER"
-            ob.data.materials[0].node_tree.nodes["Principled BSDF"].inputs[
-                "Roughness"].default_value = 1.0
+            shadow.rotation_euler = (math.radians(90), 0.0, 0.0)
             self._sub_objs[sb.text] = (ob, shadow)
-            # 默认全隐藏，靠关键帧打开
             for o in (ob, shadow):
                 o.hide_render = True
                 o.keyframe_insert(data_path="hide_render", frame=1)
