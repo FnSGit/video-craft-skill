@@ -264,13 +264,15 @@ class TimedScene:
         cam = self.scene.camera
         if cam is None:
             return projection.projection()
-        r = self.scene.render
-        # ⚠ 用**基准分辨率**，不乘 resolution_percentage：px 坐标是按
-        #   1280×720 画幅签的契约，640×360 预览只是同一世界的 2 倍缩小采样，
-        #   不能把 py=663 重新解释成 640×360 下的 row 331。
+        # ⚠ 画幅一律用**设计分辨率 1280×720**，不读 scene.render.resolution_x/y。
+        #   理由：px 坐标（py=663 这类）是分镜表在 1280×720 上签的契约。
+        #   读 scene 的分辨率会让 `test_render.sh` 的 VC_RESOLUTION=640x360
+        #   把 px_per_unit 减半（实测 245.46 → 122.73），同一场景在全分辨率与
+        #   预览下版面完全不同（OB01 末帧主体 116–603 vs 预览 126–222）。
+        #   用设计分辨率算出的世界坐标，在 640×360 预览里自然落到相同的**相对**
+        #   位置（663/720 = 331.5/360），在全片渲染里落到 663。
+        #   由此得出纪律：**预览只能数帧，不能量版面**。
         return projection.Projection(
-            width=r.resolution_x,
-            height=r.resolution_y,
             cam_loc=tuple(cam.location),
             cam_rot_x=cam.rotation_euler.x,
             focal_mm=cam.data.lens,
@@ -562,9 +564,17 @@ class TimedScene:
                     for fc in cb.fcurves:
                         if fc.data_path != path:
                             continue
-                        for kp in [k for k in fc.keyframe_points
-                                   if k.co[0] > frame + 1e-6]:
-                            fc.keyframe_points.remove(kp, fast=True)
+                        # ⚠ 必须**按索引降序**删除。`fast=True` 跳过内部重排，
+                        #   按正序连续删会让后面的索引失效并抛
+                        #   `RuntimeError: 函数曲线中无激活的关键帧`（实测：
+                        #   breathe 铺 20 个关键帧后 key_at(150) 必崩，
+                        #   且只删掉一半，残留 172/200 帧把物体拉回 1.0）。
+                        #   降序删索引不受前面删除的影响，一次到底。
+                        idx = [i for i, k in enumerate(fc.keyframe_points)
+                               if k.co[0] > frame + 1e-6]
+                        for i in reversed(idx):
+                            fc.keyframe_points.remove(
+                                fc.keyframe_points[i], fast=True)
                         fc.update()
 
     # ---------- 动作游标（按对象跟踪）----------
