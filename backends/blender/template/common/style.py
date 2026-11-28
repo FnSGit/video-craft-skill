@@ -34,8 +34,15 @@ BG = BLACK
 #   Base Color 为**白**     → 上限 0.55（超过就截白，紫完全消失）
 #   Base Color 为**强调色** → 上限 0.70（紫底+紫光 0.7 时 B−R 仍有 +31）
 # 想要更亮：改成强调色底，而不是加 strength（紫底 0.55 的 B−R +41 是白底两倍）。
-EMISSION_MAX_ACCENT = 0.55   # 白底 + 彩光
-EMISSION_MAX_TINTED = 0.70   # 彩底 + 彩光
+# ⚠ 上限还取决于**灯光数量**。实测同一块紫底紫光板：
+#   单面光(800)          0.55 → B−R +29
+#   双面光(800 + 300)    0.55 → B−R  +8   ← 紫几乎消失
+#                        0.15 → B−R +33   ← 双面光下才有紫
+# 「左右对称的双面光」是为让薄板两个侧面都受光，凡是用它的场景
+# （OB03 副光 / OB10-OB14 副光）**彩色文字必须降到 0.15~0.25**。
+EMISSION_MAX_ACCENT = 0.55   # 白底 + 彩光（单面光）
+EMISSION_MAX_TINTED = 0.70   # 彩底 + 彩光（单面光）
+EMISSION_MAX_TINTED_2L = 0.25  # 彩底 + 彩光 + 双面光
 
 
 def clamp_emission(strength: float, emission=WHITE, base=WHITE) -> float:
