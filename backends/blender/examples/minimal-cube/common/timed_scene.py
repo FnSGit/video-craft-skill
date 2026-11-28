@@ -127,6 +127,9 @@ class TimedScene:
                                                    else style.EEVEE_RENDER_SAMPLES)
         # 世界黑底（EEVEE 下纯黑；Cycles 下给一点环境光，否则金属全黑）
         self.scene.world = style.black_world(0.0 if self.VC_ENGINE != "cycles" else 0.35)
+        # Blender 5.x 默认 AgX 会降饱和（紫 emission 的 B−R 从 16 掉到 2，
+        # 肉眼不可辨），改成 Standard 与 remotion/manim 的 sRGB 直出对齐。
+        style.standard_view_transform()
 
     # ---------- 时间轴 ----------
     def timeline(self) -> Timeline:
@@ -137,8 +140,17 @@ class TimedScene:
         return self._tl
 
     def to_scene_frame(self, absolute: int) -> int:
-        """全片绝对帧号 → 场景内帧号（bpy 关键帧用）。"""
-        return max(1, absolute - self.frame_offset)
+        """全片绝对帧号 → 场景内帧号（bpy 关键帧用）。
+
+        ⚠ **不做下限 clamp**。旧版是 `max(1, absolute - frame_offset)`，
+        导致 `frame_offset≠0` 的场景没法把入场起点放在渲染首帧之前：
+        `to_scene_frame(471-24)=1`，于是入场起点正好压在可见首帧上，
+        首帧 scale=0、画面占比 0.003、主体 bbox 为空（OB02 实测踩到）。
+        现在返回负帧号，bpy 对**负帧关键帧**求值是正常的
+        （实测 f-20 到 f4 的入场在 f1 求值得 0.78，无异常）。
+        需要「至少第 1 帧」的调用方自己 max(1, ...)。
+        """
+        return absolute - self.frame_offset
 
     def to_absolute(self, scene_frame: int) -> int:
         return scene_frame + self.frame_offset
@@ -232,6 +244,152 @@ class TimedScene:
         )
         return ob
 
+    # ---------- 屏幕像素排版（推荐用这些，不要用 text(loc=世界坐标)）----------
+    # ⚠ 文字默认躺在 XY 平面（法线 +Z），默认机位视线 ≈ +Y，夹角 86.3°，
+    #   掠射把字形压扁 14.4 倍（size=0.53 的「国」平躺 8px / 立起 115px，实测）。
+    #   所以凡是要给观众看的文字都必须立起：rotation_euler=(π/2, 0, 0)。
+    #   下面这些方法把「立起 + 按屏幕像素定位 + 按墨迹像素定字号」一次做完。
+
+    def proj(self):
+        """**按当前场景真实相机**构造投影换算器（common/projection.py）。
+
+        ⚠ 旧版返回硬编码默认机位（cam_loc=(0,-7.2,0.9)）。任何改了机位的
+        场景（dolly 推近、固定 6.6 特写）用它算出来的位置全是错的——
+        实测：按 7.2 算出的字幕世界坐标，在真实 6.6 机位下落到 **row 700**
+        （期望 663，带 637-690），直接越界出画（构建 agent 报，第三次了）。
+        现在读 scene.camera 的实际 location/rotation/lens/sensor，
+        机位一改自动跟着对。
+        """
+        from . import projection
+        cam = self.scene.camera
+        if cam is None:
+            return projection.projection()
+        # ⚠ 画幅一律用**设计分辨率 1280×720**，不读 scene.render.resolution_x/y。
+        #   理由：px 坐标（py=663 这类）是分镜表在 1280×720 上签的契约。
+        #   读 scene 的分辨率会让 `test_render.sh` 的 VC_RESOLUTION=640x360
+        #   把 px_per_unit 减半（实测 245.46 → 122.73），同一场景在全分辨率与
+        #   预览下版面完全不同（OB01 末帧主体 116–603 vs 预览 126–222）。
+        #   用设计分辨率算出的世界坐标，在 640×360 预览里自然落到相同的**相对**
+        #   位置（663/720 = 331.5/360），在全片渲染里落到 663。
+        #   由此得出纪律：**预览只能数帧，不能量版面**。
+        return projection.Projection(
+            cam_loc=tuple(cam.location),
+            cam_rot_x=cam.rotation_euler.x,
+            focal_mm=cam.data.lens,
+            sensor_width_mm=cam.data.sensor_width,
+        )
+
+    def caption(self, body, name="caption", px=640, py=360, ink=None,
+                color=style.WHITE, emission=None, emission_strength=0.0,
+                depth_y=0.0, align_x="CENTER", align_y="CENTER",
+                band=None, check=True):
+        """立起并正对相机的文字，**位置与字号都按屏幕像素给**。
+
+        px / py : 屏幕像素位置（左上原点）。`py` 是**墨迹中心行**。
+        ink     : 想要的墨迹高（px）；省略则用 style.INK_LABEL
+        band    : 允许的屏幕行范围 (top, bottom)。默认按内容/字幕自动选。
+                  `check=True` 时越界**抛异常**——故意做成硬失败，否则标题
+                  被画面裁掉却没人发现（实测踩过：py=110 + 96px 墨迹，
+                  上边到第 62 行，越过内容上界 90 共 28px）。
+        """
+        import math
+        from . import projection
+        p = self.proj()
+        ink = style.INK_LABEL if ink is None else ink
+        if band is None:
+            band = ((projection.SUBTITLE_TOP_PX, projection.SUBTITLE_BOTTOM_PX)
+                    if py >= projection.SUBTITLE_TOP_PX
+                    else (projection.CONTENT_TOP_PX, projection.CONTENT_BOTTOM_PX))
+        if check and band:
+            top, bottom = py - ink / 2.0, py + ink / 2.0
+            if top < band[0] or bottom > band[1]:
+                raise ValueError(
+                    f"caption({body!r}) 墨迹 {top:.0f}-{bottom:.0f} 行越界 "
+                    f"{band[0]}-{band[1]}（py={py}, ink={ink}）"
+                    f"—— py 应在 {band[0] + ink / 2:.0f}..{band[1] - ink / 2:.0f} 之间")
+        size = p.ink_height(ink, depth_y=depth_y)
+        # ⚠ em 框中心 ≠ 墨迹中心：align_y="CENTER" 对齐的是 **em 框**，
+        #   而 CJK 字形的墨迹在 em 框里偏上，导致墨迹中心比 em 中心高。
+        #   实测（默认机位）：请求 py=145/ink=96，不补偿时墨迹落 83–187，
+        #   中心 135 行 —— 比目标高 10px。所以要把对象**往下**挪：
+        #   多字 CJK 的偏移动量稳定在 ≈ +22×size px（row 增大 = 向下）。
+        #   「Hg」等有下伸部的拉丁字母反号（+15.7/size），混排以 CJK 为准。
+        row_offset = +22.0 * size
+        x, y, z = p.to_world(px, py + row_offset, depth_y)
+        ob = self.text(body, name=name, loc=(x, y, z), size=size,
+                       color=color, emission=emission,
+                       emission_strength=emission_strength,
+                       align_x=align_x, align_y=align_y)
+        ob.rotation_euler = (math.radians(90), 0.0, 0.0)
+        ob["vc_ink_px"] = ink
+        return ob
+
+    def plate(self, name="plate", px=640, py=360, w_px=400, h_px=200,
+              thickness=0.02, color=style.WHITE, emission=None,
+              emission_strength=0.0, depth_y=0.0):
+        """正对相机的薄板，**宽高按屏幕像素给**（卡片/面板/框）。
+
+        用 cube 做（不用 plane）——薄板有厚度，侧面能吃到一点光，
+        EEVEE 下不至于变成纯黑边。
+        """
+        p = self.proj()
+        ppu = p.px_per_unit(depth_y)
+        x, y, z = p.to_world(px, py, depth_y)
+        ob = self.cube(name, loc=(x, y, z), size=1.0, color=color,
+                       emission=emission, emission_strength=emission_strength)
+        ob.scale = (w_px / ppu, thickness, h_px / ppu)
+        # ⚠ 基准比例必须**建完立刻**快照。lazy 快照会抓到之后被
+        #   `key_at(ob, f, scale=(0,0,0))` 改过的值，于是 base=(0,0,0)、
+        #   后续所有入场/呼吸都退化成 0（实测踩到）。
+        ob["vc_base_scale"] = tuple(ob.scale)
+        return ob
+
+    def ball(self, name="ball", px=640, py=360, r_px=20.0,
+             color=style.WHITE, emission=None, emission_strength=0.0,
+             depth_y=0.0):
+        """正对相机方向看去直径为 r_px 的球（灯泡/节点标记）。"""
+        p = self.proj()
+        ppu = p.px_per_unit(depth_y)
+        x, y, z = p.to_world(px, py, depth_y)
+        bpy.ops.mesh.primitive_uv_sphere_add(
+            radius=r_px / ppu, location=(x, y, z))
+        ob = bpy.context.active_object
+        ob.name = name
+        ob.data.name = name
+        ob.data.materials.append(
+            style.principled(name + "_mat", color, 0.4, 0.0,
+                             emission, emission_strength))
+        return ob
+
+    def enter(self, ob, f_start, frames=20, final=1.0):
+        """从**指定绝对帧**起缩放入场（0→final，final 是标量倍率）。
+
+        与 show() 的区别：show() 的 until 是「最晚出现帧」且游标推进语义不同；
+        enter() 直接指定起点帧，适合错峰入场。
+
+        两者都**保留对象的非等比比例**（薄板不会被撑成正方体）。
+        """
+        s = self.to_scene_frame(f_start)
+        self._base_scale(ob)
+        self._set_scaled(ob, 0.0, s, smooth=False)
+        self._set_scaled(ob, final, s + frames)
+        self._set_tail(ob, s + frames)
+        return ob
+
+    def emis(self, ob, keys):
+        """给材质的自发光强度打关键帧：keys = [(绝对帧, 强度), ...]。
+
+        动作原语只覆盖 loc/rot/scale；发光强度是材质输入，必须在材质上打帧。
+        """
+        mat = ob.data.materials[0]
+        for f_abs, strength in keys:
+            style.set_emission(mat, strength)
+            mat.node_tree.keyframe_insert(
+                data_path='nodes["%s"].inputs["Emission Strength"].default_value'
+                          % style._bsdf(mat).name,
+                frame=self.to_scene_frame(f_abs))
+        return ob
+
     # ---------- 动作原语（全部吃绝对帧号）-----
     def _smooth(self, ob, path, frame, easing="EASE_OUT"):
         """把 ob 在 frame 帧上的关键帧插值改成 Bezier + 缓动。"""
@@ -247,6 +405,34 @@ class TimedScene:
                                 kp.interpolation = "BEZIER"
                                 kp.easing = easing
 
+    # ⚠ show/breathe/enter 都必须**保留对象原本的各轴比例**。
+    #   V1 硬写 (1,1,1) / (v,v,v)，会把 plate() 摆好的非等比薄板
+    #   （如 110px 宽 × 8px 厚 × 60px 高的卡片）撑成满屏正方体
+    #   —— 实测核心板 110px → 245px（三个构建 agent 各自撞上）。
+    #   做法：入场/呼吸只乘一个**标量**，各轴按原始相对比例缩放。
+
+    @staticmethod
+    def _base_scale(ob):
+        """对象的原始各轴比例。
+
+        plate()/ball() 等按像素建对象时已写入 `vc_base_scale`；
+        其余（cube/text）走 lazy 快照。**不要在 key_at 改过 scale 之后
+        才第一次调用**——那时抓到的基准已经是 0 或别的值。
+        """
+        b = ob.get("vc_base_scale")
+        if b is None:
+            b = tuple(ob.scale)
+            ob["vc_base_scale"] = b
+        return tuple(b)
+
+    def _set_scaled(self, ob, k, frame, smooth=True):
+        """按标量 k 乘原始比例设 scale 并打帧（保留非等比）。"""
+        b = self._base_scale(ob)
+        ob.scale = (b[0] * k, b[1] * k, b[2] * k)
+        ob.keyframe_insert(data_path="scale", frame=frame)
+        if smooth:
+            self._smooth(ob, "scale", frame)
+
     def show(self, *obs, until: int, frames: int = 24):
         """入场：obs 从当前游标帧缩放 0→1，占用 frames 帧。
 
@@ -261,11 +447,9 @@ class TimedScene:
         for ob in obs:
             start = self._tail_frame(ob)
             n = min(frames, max(1, end - start))
-            ob.scale = (0.0, 0.0, 0.0)
-            ob.keyframe_insert(data_path="scale", frame=start)
-            ob.scale = (1.0, 1.0, 1.0)
-            ob.keyframe_insert(data_path="scale", frame=start + n)
-            self._smooth(ob, "scale", start + n)
+            self._base_scale(ob)                 # 先快照原始比例
+            self._set_scaled(ob, 0.0, start, smooth=False)
+            self._set_scaled(ob, 1.0, start + n)
             self._set_tail(ob, start + n)
 
     def hold(self, until: int):
@@ -299,12 +483,12 @@ class TimedScene:
             sign = -sign
         pts.append(1.0)
         step = span / (len(pts) - 1)
-        ob.scale = (1.0, 1.0, 1.0)
+        self._base_scale(ob)                     # 先快照原始比例
         ob.keyframe_insert(data_path="scale", frame=start)
+        self._set_scaled(ob, 1.0, start, smooth=False)
         for i, v in enumerate(pts[1:], 1):
             f = int(round(start + i * step))
-            ob.scale = (v, v, v)
-            ob.keyframe_insert(data_path="scale", frame=f)
+            self._set_scaled(ob, v, f, smooth=False)
         for f in (start, end):
             self._smooth(ob, "scale", f, easing="AUTO")
         self._set_tail(ob, end)
@@ -347,11 +531,51 @@ class TimedScene:
         self._set_tail(ob, start + n)
 
     def key_at(self, ob, frame_abs: int, **props):
-        """在绝对帧 frame_abs 上给 ob 打关键帧（loc/rot/scale）。"""
+        """在绝对帧 frame_abs 上给 ob 打关键帧（loc/rot/scale）。
+
+        ⚠ 会推进该对象的 per-object 游标到 `frame_abs`。旧版不推进，
+        于是 `key_at(ob, f1, scale=0)` 之后再调 `breathe(ob, until=...)`，
+        breathe 会从**旧游标**起铺 scale 关键帧、把这些手写帧覆盖掉
+        （实测：想设 f475 不可见，结果首帧就满尺寸出现）。
+        """
         f = self.to_scene_frame(frame_abs)
         for path, value in props.items():
             setattr(ob, path, value)
             ob.keyframe_insert(data_path=path, frame=f)
+            self._drop_keys_after(ob, path, f)
+        self._set_tail(ob, f)
+
+    @staticmethod
+    def _drop_keys_after(ob, path, frame):
+        """删掉 ob 在 `path` 上帧号 > frame 的关键帧。
+
+        ⚠ 为什么必须删：`breathe(until=200)` 会把 scale 关键帧铺到 200；
+        之后 `key_at(ob, 190, scale=(0,0,0))` 想收尾消失，但 200 帧那个
+        breathe 关键帧会把值拉回 1.0——**物体消失两帧后又弹回来**
+        （实测 f190=0.0、f200=0.8148）。key_at 的语义是「从这一帧起
+        按这个值走」，所以它必须作废该帧之后同通道的旧关键帧。
+        """
+        act = ob.animation_data.action if ob.animation_data else None
+        if act is None:
+            return
+        for lay in act.layers:
+            for st in lay.strips:
+                for cb in st.channelbags:
+                    for fc in cb.fcurves:
+                        if fc.data_path != path:
+                            continue
+                        # ⚠ 必须**按索引降序**删除。`fast=True` 跳过内部重排，
+                        #   按正序连续删会让后面的索引失效并抛
+                        #   `RuntimeError: 函数曲线中无激活的关键帧`（实测：
+                        #   breathe 铺 20 个关键帧后 key_at(150) 必崩，
+                        #   且只删掉一半，残留 172/200 帧把物体拉回 1.0）。
+                        #   降序删索引不受前面删除的影响，一次到底。
+                        idx = [i for i, k in enumerate(fc.keyframe_points)
+                               if k.co[0] > frame + 1e-6]
+                        for i in reversed(idx):
+                            fc.keyframe_points.remove(
+                                fc.keyframe_points[i], fast=True)
+                        fc.update()
 
     # ---------- 动作游标（按对象跟踪）----------
     # ⚠ 曾经用「全局单游标」：title 的 breathe 把游标推到 f207 后，
@@ -374,46 +598,89 @@ class TimedScene:
 
     # ---------- 字幕 ----------
     def _setup_subtitle(self):
-        """每帧按绝对帧号查 timeline，字幕文本变了就换 text 对象的 body。
+        """按 timeline 的帧区间显示字幕（每块一个常驻对象 + 可见性关键帧）。
 
-        Blender 的文本对象在帧间改 body 不会自动重算几何（对齐会漂），
-        所以做法是：每个不同的字幕块建一个常驻 text 对象，用可见性关键帧切换。
-        这里只切换 `hide_render`——比改 body 稳，且 QC 能从像素读出来。
+        ⚠ 四处实测踩过的缺陷（全部已修，2026-11-28）：
+
+        1. 节点按**名字**取（`nodes["Principled BSDF"]`）——zh_HANS 界面下
+           节点叫「原理化 BSDF」，100% KeyError，任何场景都渲不出图。
+           改按 type 取（style._bsdf）。
+
+        2. 字幕**平躺**（法线 +Z 与相机视线夹角 86.3°），掠射压扁到 25px。
+           改立起 `rotation_euler=(π/2,0,0)` 并按屏幕行 663 对齐。
+
+        3. **区间外字幕被 clamp 到第 1 帧，全片 14 个镜头首帧都会叠字。**
+           `to_scene_frame()` 是 `max(1, abs - offset)`：镜头之外的字幕块
+           减完是负数、被夹到 1，于是每个镜头首帧都有几十块字幕同时可见。
+           实测（20 块字幕、场景覆盖 101-200）：scene f1 同时可见 **6 块**。
+           修法：只给与 `frame_span` 相交的块打关键帧，且把 f0/f1 夹进场景边界。
+
+        4. **重复文本互相覆盖。** 旧实现用 `sb.text` 做 dict key，同一文本
+           出现在两个时间段时，后一段的 hide 关键帧会盖掉前一段的 show。
+           （本片「晶体管」在 1655 与 6762 各出现一次。）
+           修法：key 用 `(text, frame)`，dict 的值改成列表。
+
+        Blender 的 Text 改 body 不会自动重算几何（对齐会漂），所以每块字幕
+        建一个常驻对象，用 hide_render 关键帧切换。
         """
+        import math
+        from . import projection
         self._sub_objs = {}
         tl = self.timeline()
-        seen = []
+        p = self.proj()
+        sub_py = projection.SUBTITLE_BASELINE_PX
+        sub_size = p.ink_height(style.INK_SUBTITLE)
+
+        # 本场景覆盖的全片帧区间（多场景拼接时由 .frame_offsets.json 给出）
+        a, b = self.frame_span or (1, tl.total_frames)
+
+        # 只处理与场景相交的字幕块，并按 (text, frame) 唯一化
+        blocks = []
         for sb in tl.all("sub"):
-            if sb.text in seen:
+            end = max(sb.end, sb.frame)
+            if end < a or sb.frame > b:
+                continue                      # 完全在镜头外——跳过（缺陷 3）
+            blocks.append(sb)
+        if not blocks:
+            return
+
+        made = {}
+        for sb in blocks:
+            key = (sb.text, sb.frame)
+            if key in made:
                 continue
-            seen.append(sb.text)
-            ob = self.text(sb.text, name=f"sub_{len(seen)}", loc=(0, style.SUBTITLE_Y, 0),
-                           size=style.FONT_SUBTITLE, color=style.WHITE)
+            x, y, z = p.to_world(p.w / 2.0, sub_py)
+            ob = self.text(sb.text, name=f"sub_{len(made)}", loc=(x, y, z),
+                           size=sub_size, color=style.WHITE)
             ob.data.align_x = "CENTER"
             ob.data.align_y = "CENTER"
-            # 黑边：Blender 文本没有 stroke，用一层稍大的黑字垫在后面
-            shadow = self.text(sb.text, name=f"sub_{len(seen)}_sh",
-                               loc=(0, style.SUBTITLE_Y, -0.02),
-                               size=style.FONT_SUBTITLE, color=style.BLACK)
+            ob.rotation_euler = (math.radians(90), 0.0, 0.0)
+            # 黑底投影：Blender text 没有 stroke，用一层黑字垫在后面。
+            # ⚠ 必须**同 size、同屏幕位置**，只沿相机方向（y）后退一点点。
+            #   旧版写 size*1.03 + 下移 3px：CJK 笔画间隙只有 2-4px，
+            #   外扩 1.3px、下移 3px 已经吃进笔画缝，黑字从缝里透出来，
+            #   看起来像字幕重影（实测 2x 放大可见）。
+            shadow = self.text(sb.text, name=f"sub_{len(made)}_sh",
+                               loc=(x, y + 0.02, z), size=sub_size, color=style.BLACK)
             shadow.data.align_x = "CENTER"
             shadow.data.align_y = "CENTER"
-            ob.data.materials[0].node_tree.nodes["Principled BSDF"].inputs[
-                "Roughness"].default_value = 1.0
-            self._sub_objs[sb.text] = (ob, shadow)
-            # 默认全隐藏，靠关键帧打开
+            shadow.rotation_euler = (math.radians(90), 0.0, 0.0)
+            made[key] = (ob, shadow)
             for o in (ob, shadow):
                 o.hide_render = True
                 o.keyframe_insert(data_path="hide_render", frame=1)
-        # 每个块在自己的帧区间打开/关闭
-        for sb in tl.all("sub"):
-            pair = self._sub_objs[sb.text]
-            f0 = self.to_scene_frame(sb.frame)
-            f1 = self.to_scene_frame(max(sb.end, sb.frame))
+
+        # 每块在自己的帧区间打开/关闭，f0/f1 夹进场景边界（缺陷 3）
+        for sb in blocks:
+            pair = made[(sb.text, sb.frame)]
+            f0 = max(sb.frame, a) - self.frame_offset
+            f1 = min(max(sb.end, sb.frame), b) - self.frame_offset
             for o in pair:
                 o.hide_render = False
                 o.keyframe_insert(data_path="hide_render", frame=f0)
                 o.hide_render = True
                 o.keyframe_insert(data_path="hide_render", frame=f1 + 1)
+        self._sub_objs = made
 
     # ---------- 输出 ----------
     def _render_frames(self):
@@ -426,8 +693,8 @@ class TimedScene:
             bpy.ops.render.render(write_still=True)
             return
         a, b = (self.frame_span if self.frame_span else (1, tl.total_frames))
-        self.scene.frame_start = self.to_scene_frame(a)
-        self.scene.frame_end = self.to_scene_frame(b)
+        self.scene.frame_start = max(1, a - self.frame_offset)
+        self.scene.frame_end = b - self.frame_offset
         r.filepath = os.environ.get("VC_FRAMES_OUT", "/tmp/blender_frames/f_####")
         bpy.ops.render.render(animation=True)
 

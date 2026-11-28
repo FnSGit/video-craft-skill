@@ -52,9 +52,10 @@ class OB01(TimedScene):
 
         # 主体：立方体（居中，1.4 世界单位 ≈ 画面 60% 高）
         # 立方体是 3D 物体，用世界坐标是对的；只有文字需要按像素排版
+        # emission 上限按 Base Color 取（style.py）：白底紫光 ≤0.55，超了截白
         cube = self.cube("cube", loc=(0, 0, 0.3), size=1.4,
                          color=style.WHITE, emission=style.PURPLE,
-                         emission_strength=0.6)
+                         emission_strength=style.EMISSION_MAX_ACCENT)
         self.show(cube, until=f2)
 
         # S02 期间：立方体**位移 + 缩放**展示（不用旋转——轴对称旋转不可见）
@@ -62,9 +63,11 @@ class OB01(TimedScene):
         self.breathe(cube, until=f_end, amount=0.04, period=50)
 
         # 标签：屏幕第 600 行（内容下界 630 之上），墨迹 80px
+        # ⚠ 紫底紫光单面光上限 0.70；旧版写 1.5 实测渲成近白（B−R 中位 +7）
         label = self.caption("90 度", name="label", px=640, py=580,
                              ink=style.INK_LABEL, color=style.PURPLE,
-                             emission=style.PURPLE, emission_strength=1.5)
+                             emission=style.PURPLE,
+                             emission_strength=style.EMISSION_MAX_TINTED)
         self.show(label, until=f_end)
         self.breathe(label, until=f_end, amount=0.06, period=45)
 
