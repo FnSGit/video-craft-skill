@@ -573,10 +573,13 @@ class TimedScene:
             ob.data.align_x = "CENTER"
             ob.data.align_y = "CENTER"
             ob.rotation_euler = (math.radians(90), 0.0, 0.0)
-            # 黑底投影：Blender text 没有 stroke，用一层黑字垫在后面
-            x2, y2, z2 = p.to_world(p.w / 2.0, sub_py + 3)
-            shadow = self.text(sb.text, name=f"sub_{len(made)}_sh", loc=(x2, y2, z2),
-                               size=sub_size * 1.03, color=style.BLACK)
+            # 黑底投影：Blender text 没有 stroke，用一层黑字垫在后面。
+            # ⚠ 必须**同 size、同屏幕位置**，只沿相机方向（y）后退一点点。
+            #   旧版写 size*1.03 + 下移 3px：CJK 笔画间隙只有 2-4px，
+            #   外扩 1.3px、下移 3px 已经吃进笔画缝，黑字从缝里透出来，
+            #   看起来像字幕重影（实测 2x 放大可见）。
+            shadow = self.text(sb.text, name=f"sub_{len(made)}_sh",
+                               loc=(x, y + 0.02, z), size=sub_size, color=style.BLACK)
             shadow.data.align_x = "CENTER"
             shadow.data.align_y = "CENTER"
             shadow.rotation_euler = (math.radians(90), 0.0, 0.0)
