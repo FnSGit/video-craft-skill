@@ -620,6 +620,16 @@ class TimedScene:
            （本片「晶体管」在 1655 与 6762 各出现一次。）
            修法：key 用 `(text, frame)`，dict 的值改成列表。
 
+        5. **有 dolly 的镜头字幕会漂出带外。** 旧实现按 `construct()` 结束时的
+           相机位置算一次世界坐标，那次算完相机还会沿关键帧移动——
+           OB03 的 dolly 把相机从 y=−7.2 推到 −6.34（前进 0.86 单位，屏高 ×1.19），
+           字幕在画面里被同比例放大并**下移**：实测 f1336–1551 落 row 638–719，
+           退出带底 690 共 16 行（spot_qc 抽 36 帧报 9 帧）。OB07 早先撞过同一个
+           坑，自己写了覆盖实现。
+           修法：字幕**挂到相机上**（`parent = scene.camera`，
+           `matrix_parent_inverse.identity()`），坐标全在相机局部空间给。
+           相机怎么动字幕都固定在同一屏幕行、同一屏幕字号。
+
         Blender 的 Text 改 body 不会自动重算几何（对齐会漂），所以每块字幕
         建一个常驻对象，用 hide_render 关键帧切换。
         """
@@ -627,9 +637,23 @@ class TimedScene:
         from . import projection
         self._sub_objs = {}
         tl = self.timeline()
-        p = self.proj()
-        sub_py = projection.SUBTITLE_BASELINE_PX
-        sub_size = p.ink_height(style.INK_SUBTITLE)
+        cam = self.scene.camera
+        if cam is None:
+            raise RuntimeError("_setup_subtitle() 需要 scene.camera（setup() 里先 make_camera()）")
+        f_px = self.proj().f_px
+        # 相机局部空间：眼前 SUBTITLE_DEPTH_LOCAL 个单位的平面
+        # col = w/2 + f_px*x/depth, row = h/2 - f_px*y/depth
+        depth = 1.0
+        # ⚠ em 框中心 = 屏幕行 663 就是**对的那一行**，不要再 +4 补偿。
+        #   实测（挂相机、size 由 INK_SUBTITLE 反算）：
+        #     em_row 663 → CJK 637-681、含拉丁 644-688（全在 637-690 带内）
+        #     em_row 667 → CJK 641-685、拉丁 648-692（**出带底 2 行**）
+        #   旧版世界坐标实现另有 +22*size 的行补偿，那是给 caption() 的 em 偏移
+        #   用的；字幕这条路径用的是「按 em 中心对齐 + 空文本墨迹高度」，
+        #   两者不能混用。
+        em_row = projection.SUBTITLE_BASELINE_PX
+        sub_size = style.INK_SUBTITLE / (projection.INK_RATIO_CJK * f_px / depth)
+        sub_x, sub_y = 0.0, (projection.H / 2.0 - em_row) / f_px
 
         # 本场景覆盖的全片帧区间（多场景拼接时由 .frame_offsets.json 给出）
         a, b = self.frame_span or (1, tl.total_frames)
@@ -649,26 +673,32 @@ class TimedScene:
             key = (sb.text, sb.frame)
             if key in made:
                 continue
-            x, y, z = p.to_world(p.w / 2.0, sub_py)
-            ob = self.text(sb.text, name=f"sub_{len(made)}", loc=(x, y, z),
-                           size=sub_size, color=style.WHITE)
+            # 相机局部空间里 XY 平面已正对视线，**不需要** rotation；
+            # 白层必须自发光——字幕离相机只有 1 单位（世界 y≈−6），
+            # 场景面光在 (3,−2,5) 照不到，不发光就是全黑不可见（OB07 实测）。
+            ob = self.text(sb.text, name=f"sub_{len(made)}",
+                           loc=(sub_x, sub_y, -depth), size=sub_size,
+                           color=style.WHITE, emission=style.WHITE,
+                           emission_strength=style.EMISSION_MAX_WHITE / 2.0)
             ob.data.align_x = "CENTER"
             ob.data.align_y = "CENTER"
-            ob.rotation_euler = (math.radians(90), 0.0, 0.0)
-            # 黑底投影：Blender text 没有 stroke，用一层黑字垫在后面。
-            # ⚠ 必须**同 size、同屏幕位置**，只沿相机方向（y）后退一点点。
+            # 黑底投影：Blender text 没有 stroke，一层黑字垫在**更深处**。
+            # ⚠ 必须同 size、同屏幕位置，只沿局部 +z 后退一点点。
             #   旧版写 size*1.03 + 下移 3px：CJK 笔画间隙只有 2-4px，
             #   外扩 1.3px、下移 3px 已经吃进笔画缝，黑字从缝里透出来，
             #   看起来像字幕重影（实测 2x 放大可见）。
             shadow = self.text(sb.text, name=f"sub_{len(made)}_sh",
-                               loc=(x, y + 0.02, z), size=sub_size, color=style.BLACK)
+                               loc=(sub_x, sub_y, -(depth + 0.02)),
+                               size=sub_size, color=style.BLACK)
             shadow.data.align_x = "CENTER"
             shadow.data.align_y = "CENTER"
-            shadow.rotation_euler = (math.radians(90), 0.0, 0.0)
-            made[key] = (ob, shadow)
             for o in (ob, shadow):
+                o.rotation_euler = (0.0, 0.0, 0.0)
+                o.parent = cam
+                o.matrix_parent_inverse.identity()
                 o.hide_render = True
                 o.keyframe_insert(data_path="hide_render", frame=1)
+            made[key] = (ob, shadow)
 
         # 每块在自己的帧区间打开/关闭，f0/f1 夹进场景边界（缺陷 3）
         for sb in blocks:
