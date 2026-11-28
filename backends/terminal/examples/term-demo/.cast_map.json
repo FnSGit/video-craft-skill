@@ -1,0 +1,43 @@
+{
+ "shots": [
+  {
+   "id": "SC01",
+   "from": 41,
+   "to": 192,
+   "cast": "casts/session.cast",
+   "a": 0.0,
+   "b": 2.4,
+   "mode": "stretch",
+   "n": 152,
+   "play_frames": 72,
+   "pad": 80,
+   "cast_dur": 12.749
+  },
+  {
+   "id": "SC02",
+   "from": 193,
+   "to": 382,
+   "cast": "casts/session.cast",
+   "a": 2.4,
+   "b": 4.9,
+   "mode": "stretch",
+   "n": 190,
+   "play_frames": 75,
+   "pad": 115,
+   "cast_dur": 12.749
+  },
+  {
+   "id": "SC03",
+   "from": 383,
+   "to": 578,
+   "cast": "casts/session.cast",
+   "a": 4.9,
+   "b": 12.75,
+   "mode": "speed:1.2",
+   "n": 196,
+   "play_frames": 196,
+   "pad": 0,
+   "cast_dur": 12.749
+  }
+ ]
+}
