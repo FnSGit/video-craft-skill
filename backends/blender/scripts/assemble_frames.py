@@ -15,7 +15,9 @@
 本脚本按 `timeline.json` 的 `total_frames` 逐帧决定「用哪个文件」：
     frame ∈ 某场景区间 → 该场景的 f_(frame - start + 1)
     否则 → 黑帧（同一张黑图重复引用，不占磁盘）
-输出 list.txt（每行一个绝对路径，ffmpeg concat 用）。
+输出**符号链接序号序列** `out_dir/f_0001.jpg … f_NNNN.jpg`，交给
+`ffmpeg -framerate 30 -i out_dir/f_%04d.jpg`。不用 concat demuxer ——
+实测它对同一张黑帧重复引用会累积错误时间戳（7093 帧应 236.43 s，实际 283.73 s）。
 
 黑帧用 ffmpeg 生成一次（1280×720 JPEG），与场景帧同规格。
 """
@@ -24,10 +26,13 @@ import os
 import subprocess
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# 项目根：render.sh 会 export VC_ROOT；单独手动跑时退回当前目录。
+# ⚠ 不能从 __file__ 往上找——本脚本住在后端的 scripts/ 里，
+#   而 .frame_offsets.json / script/timeline.json 在**项目根**。
+ROOT = os.environ.get("VC_ROOT") or os.getcwd()
 
 
-def main(frames_dir: str, out_list: str, black: str) -> None:
+def main(frames_dir: str, out_dir: str, black: str) -> None:
     offs = json.load(open(os.path.join(ROOT, ".frame_offsets.json")))
     tl = json.load(open(os.path.join(ROOT, "script", "timeline.json")))
     total = int(tl["total_frames"])
@@ -56,23 +61,27 @@ def main(frames_dir: str, out_list: str, black: str) -> None:
         check=True,
     )
 
+    # ⚠ 必须输出**符号链接序号序列**，不能用 ffmpeg concat demuxer。
+    #   实测 concat 对同一张 JPEG（黑帧）重复引用会累积错误时间戳：
+    #   7093 帧 @30 应 236.43 s，concat 出 **283.73 s**（长 20%）。
+    #   走 `-framerate 30 -i out/f_%04d.jpg` 则精确 236.433 s。
+    os.makedirs(out_dir, exist_ok=True)
+    for old in os.listdir(out_dir):
+        os.unlink(os.path.join(out_dir, old))
     n_black = 0
-    with open(out_list, "w") as fp:
-        for f in range(1, total + 1):
-            p = scene_of.get(f)
-            if p is None:
-                p = black
-                n_black += 1
-            fp.write(f"file '{p}'\n")
+    for f in range(1, total + 1):
+        p = scene_of.get(f)
+        if p is None:
+            p = black
+            n_black += 1
+        os.symlink(os.path.abspath(p),
+                   os.path.join(out_dir, f"f_{f:04d}.jpg"))
 
-    missing = [f for f in scene_of if scene_of[f] is None]
-    print(f"concat list: {total} 帧（黑帧 {n_black}，占 {n_black / fps:.1f} s），"
-          f"场景覆盖 {len(scene_of)} 帧，总时长 {total / fps:.1f} s")
-    if missing:
-        print(f"⚠ {len(missing)} 个应为场景的帧缺文件")
+    print(f"装配序列: {total} 帧（黑帧 {n_black}，占 {n_black / fps:.1f} s，"
+          f"场景覆盖 {len(scene_of)} 帧），总时长 {total / fps:.1f} s")
 
 
 if __name__ == "__main__":
     if len(sys.argv) < 4:
-        sys.exit("usage: assemble_frames.py <frames_dir> <out_list.txt> <black.jpg>")
+        sys.exit("usage: assemble_frames.py <frames_dir> <out_seq_dir> <black.jpg>")
     main(sys.argv[1], sys.argv[2], sys.argv[3])

@@ -63,13 +63,15 @@ echo "frames rendered in $((T1-T0))s ($ENGINE)"
 # 2. 没有音频步骤 → 成片是哑片（remotion 用 <Audio> 合成，这里没有对应物）。
 # assemble_frames.py 逐帧按 timeline 决定用场景帧还是黑帧，帧号即全片帧号。
 MP4="renders/${SLUG}_${V}.mp4"
-LIST="renders/parts_$V/list.txt"
+SEQ="renders/parts_$V/seq"
 BLACK="renders/parts_$V/black.jpg"
-${PY:-python3} scripts/assemble_frames.py "$FRAMES_DIR" "$LIST" "$BLACK" || {
+${PY:-python3} scripts/assemble_frames.py "$FRAMES_DIR" "$SEQ" "$BLACK" || {
   echo "RENDER FAILED: 帧装配失败"; exit 1; }
 
+# ⚠ 用 -framerate 30 读序号序列，不用 concat demuxer：后者对重复引用的
+#   黑帧会累积错误时间戳（实测 7093 帧应 236.43 s，concat 出 283.73 s）。
 VIDEO="renders/parts_$V/video_only.mp4"
-ffmpeg -v error -y -f concat -safe 0 -i "$LIST" -r "${FPS:-30}" \
+ffmpeg -v error -y -framerate "${FPS:-30}" -i "$SEQ/f_%04d.jpg" \
   -c:v libx264 -pix_fmt yuv420p -crf 18 -preset medium "$VIDEO"
 
 # 叠音频（script/audio.wav 由 core/tts_build.py 产出，48k 立体声）
