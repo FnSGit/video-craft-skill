@@ -38,26 +38,45 @@ def expected_sub(af):
     return None
 
 
+FLAT = not any(os.path.isdir(os.path.join(frames_dir, n)) for n in offs)
+spans = [(int(o["start"]), int(o["end"]), n) for n, o in sorted(offs.items())]
+
+
+def flat_picks(a, b):
+    """成片模式：全片帧号 a..b 每 STEP 一张。"""
+    return [(af, os.path.join(frames_dir, f"f_{af:04d}.jpg"))
+            for af in range(a, b + 1, STEP)
+            if os.path.exists(os.path.join(frames_dir, f"f_{af:04d}.jpg"))]
+
+
+def scene_picks(n, o):
+    """分场景模式：目录里第 i 张 ↔ 全片帧 start+i。"""
+    d = os.path.join(frames_dir, n)
+    fs = sorted(glob.glob(f"{d}/f_*.jpg"))
+    base = int(o["start"])
+    return [(base + i, fs[i]) for i in range(0, len(fs), STEP)]
+
+
 bad = []
-# 镜头名以 .frame_offsets.json 为准（各后端命名不同：OBxx / G1 / SC01）
-for name in sorted(offs):
-    scene_dir = os.path.join(frames_dir, name)
-    if not os.path.isdir(scene_dir):
-        print(f"{name}: 无目录")
-        continue
-    files = sorted(glob.glob(f"{scene_dir}/f_*.jpg"))
-    if not files:
-        print(f"{name}: 无帧")
-        continue
-    base = int(offs[name]["start"])
-    picks = range(0, len(files), STEP)
+units = ([(n, a, b) for a, b, n in spans] if FLAT
+         else [(n, a, b) for a, b, n in spans])
+for name, a, b in units:
+    if FLAT:
+        files = flat_picks(a, b)
+    else:
+        if not os.path.isdir(os.path.join(frames_dir, name)):
+            print(f"{name}: 无目录")
+            continue
+        files = scene_picks(name, offs[name])
+        if not files:
+            print(f"{name}: 无帧")
+            continue
     issues = []
     empty = 0
-    for i in picks:
-        a = np.asarray(Image.open(files[i]).convert("L")).astype(int)
-        m = a > 60
-        af = base + i
-        tag = f"f{files[i][-8:-4]}(全片{af})"
+    for af, path in files:
+        g = np.asarray(Image.open(path).convert("L")).astype(int)
+        m = g > 60
+        tag = f"{os.path.basename(path)[2:6]}(全片{af})"
         prose = []
 
         # 1. 字幕：带外无墨迹
@@ -72,10 +91,9 @@ for name in sorted(offs):
         if not want and has:
             prose.append("不应有字幕但带内有墨迹")
 
-        # 3. 内容区
-        cont = m[90:631]
-        if not cont.any():
-            prose.append("内容区空")
+        # 3. 内容区（黑场帧没有内容是对的）
+        if want is not None and not m[90:631].any():
+            prose.append("有字幕但内容区空")
         elif m[60:90].any():
             prose.append("内容墨迹越过上界 90")
 
@@ -86,14 +104,13 @@ for name in sorted(offs):
         if prose:
             issues.append(f"{tag} " + " / ".join(prose))
 
-    n = len(list(picks))
-    print(f"{name}: {len(files)} 帧, 抽 {n} → "
-          f"{'PASS' if not issues else f'{len(issues)}/{n} 异常'}"
+    print(f"{name}: 抽 {len(files)} → "
+          f"{'PASS' if not issues else f'{len(issues)}/{len(files)} 异常'}"
           + (f"（{empty} 张偏空）" if empty else ""))
     for it in issues[:5]:
         print(f"    {it}")
     if issues:
         bad.append(name)
 
-print("\n异常场景:", bad or "无")
+print("\n异常:", bad or "无")
 sys.exit(1 if bad else 0)
