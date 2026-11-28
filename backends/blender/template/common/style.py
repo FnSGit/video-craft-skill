@@ -30,15 +30,28 @@ BG = BLACK
 #
 # 更好的解法是**别用「白底 + 彩光」**：把 Base Color 同时改成强调色。
 # 实测紫底+紫光 s=0.55 → RGB(210,194,251) B−R **+41**，比白底强一倍。
-EMISSION_MAX_ACCENT = 0.55   # 有面光的场景里，强调色发光的实际上限
-EMISSION_MAX_WHITE = 2.0     # 纯白可到 2.0（白没有色相可丢）
+# 分两种底：
+#   Base Color 为**白**     → 上限 0.55（超过就截白，紫完全消失）
+#   Base Color 为**强调色** → 上限 0.70（紫底+紫光 0.7 时 B−R 仍有 +31）
+# 想要更亮：改成强调色底，而不是加 strength（紫底 0.55 的 B−R +41 是白底两倍）。
+EMISSION_MAX_ACCENT = 0.55   # 白底 + 彩光
+EMISSION_MAX_TINTED = 0.70   # 彩底 + 彩光
 
 
-def clamp_emission(strength: float, color=WHITE) -> float:
-    """按颜色返还可用的 emission 强度上限（超过会截顶成白）。"""
-    if tuple(color[:3]) == (1.0, 1.0, 1.0):
+def clamp_emission(strength: float, emission=WHITE, base=WHITE) -> float:
+    """返还可用的 emission 强度上限（超过会把色相截掉）。
+
+    **可选调用**——`principled()` 不会自动应用它。理由见文件头注释：
+    自动 clamp 会把场景作者写的 1.6 静默改成 0.55，两个不同的值渲成一样，
+    比「截白」更难查。需要保护时显式调。
+
+    emission 是纯白时不受色相约束，只受亮度感约束（2.0 够用）。
+    """
+    if tuple(emission[:3]) == (1.0, 1.0, 1.0):
         return min(strength, EMISSION_MAX_WHITE)
-    return min(strength, EMISSION_MAX_ACCENT)
+    if tuple(base[:3]) == (1.0, 1.0, 1.0):
+        return min(strength, EMISSION_MAX_ACCENT)
+    return min(strength, EMISSION_MAX_TINTED)
 
 # ---- 画幅（与 remotion / manim 一致；render.sh 用 VC_RESOLUTION 覆盖）----
 W, H = 1280, 720
@@ -139,22 +152,17 @@ def principled(name: str, color=WHITE, roughness=0.5, metallic=0.0,
     if emission is not None and emission_strength > 0:
         key = "Emission Color" if "Emission Color" in bsdf.inputs else "Emission"
         bsdf.inputs[key].default_value = emission
-        # 强调色封顶：超过 EMISSION_MAX_ACCENT 会截顶成白（见文件头实测表）
-        bsdf.inputs["Emission Strength"].default_value = clamp_emission(
-            emission_strength, emission)
+        # 不自动封顶：见 clamp_emission 的说明（静默改值比截白更难查）
+        bsdf.inputs["Emission Strength"].default_value = emission_strength
     return mat
 
 
 def set_emission(mat, strength: float):
     """直接改材质自发光强度（打关键帧用：动作原语只覆盖 loc/rot/scale）。
 
-    ⚠ 会按 emission 颜色自动封顶（见 clamp_emission）——强调色超过 1.15
-    会截顶成白，紫色消失。
+    不自动封顶（见 clamp_emission 的说明）；需要保护时调用方显式 clamp。
     """
-    b = _bsdf(mat)
-    key = "Emission Color" if "Emission Color" in b.inputs else "Emission"
-    color = tuple(b.inputs[key].default_value) if key in b.inputs else WHITE
-    b.inputs["Emission Strength"].default_value = clamp_emission(strength, color)
+    _bsdf(mat).inputs["Emission Strength"].default_value = strength
 
 
 def black_world(strength: float = 0.0):
