@@ -39,6 +39,14 @@ DEFAULT_FOCAL_MM = 50.0
 DEFAULT_SENSOR_WIDTH_MM = 36.0
 
 # ---- 屏幕版式（remotion 规范：字幕带 y637–690；内容不能压上去）----
+# ---- 墨迹/em 比例（实测，默认机位、立起、1280×720）----
+# CJK 多字：0.951/0.931/0.937/0.923 → 取 0.94
+# 拉丁大写：0.693（大写字高只有 0.7em 左右）→ 取 0.70
+# 两者比值 ≈ 1.33：**同样名义 size 的英文比中文矮三分之一**，
+# 所以混排时拉丁文本要把 size 乘 1.33 才与中文等重（构建 agent 实测 1.35 吻合）。
+INK_RATIO_CJK = 0.940
+INK_RATIO_LATIN = 0.700
+
 SUBTITLE_TOP_PX = 637
 SUBTITLE_BOTTOM_PX = 690
 SUBTITLE_BASELINE_PX = 663       # 字幕墨迹中心行
@@ -117,7 +125,7 @@ class Projection:
             raise ValueError(f"depth 无效：{depth}")
         return self.f_px / depth
 
-    def ink_height(self, px, ink_ratio=0.940, depth_y=0.0):
+    def ink_height(self, px, ink_ratio=INK_RATIO_CJK, depth_y=0.0):
         """想要墨迹高 px 像素 → 返回 Blender text 对象的 data.size。
 
         ink_ratio：em 框里真实墨迹所占高度比例。默认机位立起时实测：

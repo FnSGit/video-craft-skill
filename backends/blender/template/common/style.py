@@ -16,6 +16,25 @@ DIM = (0.541, 0.561, 0.639, 1.0)        # #8A8FA3 次要文字
 GREY = (0.227, 0.247, 0.322, 1.0)       # #3A3F52 结构线
 BG = BLACK
 
+# ---- emission 强度上限（实测标定，Blender 5.3 + Standard 色调映射）----
+# PURPLE=(0.655,0.545,0.980) 的 B 通道本就接近上限，强度一高就截顶成白色。
+# 实测同一块 PURPLE 发光板在不同 strength 下的渲出色：
+#     0.6  → RGB(168,155,202)  B−R +34
+#     1.0  → RGB(211,195,253)  B−R +42   ← 饱和最好
+#     1.15 → RGB(225,207,255)  B−R +30
+#     1.3  → RGB(237,219,255)  B−R +18   ← 已明显泛白，停止使用
+#     1.8  → RGB(255,253,255)  B−R  0    ← 完全截白，紫色消失
+# 所以强调色发光封顶 1.15；需要更亮时**改大物体面积**，不要加 strength。
+EMISSION_MAX_ACCENT = 1.15   # PURPLE/DIM 等强调色的发光强度上限
+EMISSION_MAX_WHITE = 2.0     # 纯白可到 2.0（白没有色相可丢）
+
+
+def clamp_emission(strength: float, color=WHITE) -> float:
+    """按颜色返还可用的 emission 强度上限（超过会截顶成白）。"""
+    if tuple(color[:3]) == (1.0, 1.0, 1.0):
+        return min(strength, EMISSION_MAX_WHITE)
+    return min(strength, EMISSION_MAX_ACCENT)
+
 # ---- 画幅（与 remotion / manim 一致；render.sh 用 VC_RESOLUTION 覆盖）----
 W, H = 1280, 720
 FPS = 30
@@ -115,13 +134,22 @@ def principled(name: str, color=WHITE, roughness=0.5, metallic=0.0,
     if emission is not None and emission_strength > 0:
         key = "Emission Color" if "Emission Color" in bsdf.inputs else "Emission"
         bsdf.inputs[key].default_value = emission
-        bsdf.inputs["Emission Strength"].default_value = emission_strength
+        # 强调色封顶：超过 EMISSION_MAX_ACCENT 会截顶成白（见文件头实测表）
+        bsdf.inputs["Emission Strength"].default_value = clamp_emission(
+            emission_strength, emission)
     return mat
 
 
 def set_emission(mat, strength: float):
-    """直接改材质自发光强度（打关键帧用：动作原语只覆盖 loc/rot/scale）。"""
-    _bsdf(mat).inputs["Emission Strength"].default_value = strength
+    """直接改材质自发光强度（打关键帧用：动作原语只覆盖 loc/rot/scale）。
+
+    ⚠ 会按 emission 颜色自动封顶（见 clamp_emission）——强调色超过 1.15
+    会截顶成白，紫色消失。
+    """
+    b = _bsdf(mat)
+    key = "Emission Color" if "Emission Color" in b.inputs else "Emission"
+    color = tuple(b.inputs[key].default_value) if key in b.inputs else WHITE
+    b.inputs["Emission Strength"].default_value = clamp_emission(strength, color)
 
 
 def black_world(strength: float = 0.0):
