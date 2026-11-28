@@ -55,20 +55,33 @@ done
 T1=$(date +%s)
 echo "frames rendered in $((T1-T0))s ($ENGINE)"
 
-# 拼接帧序列 → mp4（用 blender 的 ffmpeg 设置比系统 ffmpeg 稳）
+# 按**全片绝对帧号**装配（补场景之间的空白帧），再叠音频。
+# ⚠ 两处实测缺陷（2026-11-29）：
+# 1. 场景帧文件是 f_0001..f_NNNN（**场景内相对帧号**）。直接顺序 concat 会把
+#    场景间的空白帧（章间隔/段间隔/片头/片尾）全部压掉——本片 15 段间隙共
+#    630 帧 = 21.0 s，画面只有 215.4 s 而音频 236.4 s，末镜累计错位 14.8 s。
+# 2. 没有音频步骤 → 成片是哑片（remotion 用 <Audio> 合成，这里没有对应物）。
+# assemble_frames.py 逐帧按 timeline 决定用场景帧还是黑帧，帧号即全片帧号。
 MP4="renders/${SLUG}_${V}.mp4"
 LIST="renders/parts_$V/list.txt"
-: > "$LIST"
-# 帧号跨场景连续：直接按文件名排序 concat（f_0001…f_NNNN）
-for S in $SCENES; do
-  for f in "$FRAMES_DIR/$S"/f_*.jpg; do
-    [ -f "$f" ] && echo "file '$f'" >> "$LIST"
-  done
-done
-# 用绝对路径（ffmpeg concat 的 file 条目相对 list 文件所在目录解析）
-sed -i '' "s|^file '|file '$ROOT/|" "$LIST" 2>/dev/null || sed -i "s|^file '|file '$ROOT/|" "$LIST"
+BLACK="renders/parts_$V/black.jpg"
+${PY:-python3} scripts/assemble_frames.py "$FRAMES_DIR" "$LIST" "$BLACK" || {
+  echo "RENDER FAILED: 帧装配失败"; exit 1; }
+
+VIDEO="renders/parts_$V/video_only.mp4"
 ffmpeg -v error -y -f concat -safe 0 -i "$LIST" -r "${FPS:-30}" \
-  -c:v libx264 -pix_fmt yuv420p -crf 18 -preset medium "$MP4"
+  -c:v libx264 -pix_fmt yuv420p -crf 18 -preset medium "$VIDEO"
+
+# 叠音频（script/audio.wav 由 core/tts_build.py 产出，48k 立体声）
+AUDIO="script/audio.wav"
+if [ -s "$AUDIO" ]; then
+  ffmpeg -v error -y -i "$VIDEO" -i "$AUDIO" \
+    -c:v copy -c:a aac -b:a 192k -shortest "$MP4"
+  echo "  audio: $AUDIO 已合成"
+else
+  echo "  ⚠ 没有 $AUDIO —— 成片将无声（先跑 core/tts_build.py）"
+  cp "$VIDEO" "$MP4"
+fi
 [ -s "$MP4" ] || { echo "RENDER FAILED: ffmpeg 没产出 $MP4"; exit 1; }
 
 # fin_frames/：core 的 motion_check/frame_metrics/sheet 都消费 f_%04d.jpg
