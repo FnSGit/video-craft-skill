@@ -48,11 +48,13 @@ description: 把任意主题做成视频，按内容形态自动选择渲染后�
 |---|---|---|
 | 连续公式推导 / 证明 / 符号变形 | `manim` | ✅ V1 |
 | 概念科普讲解（X 是什么 / 怎么运作 / 为什么） | `remotion` | ✅ V1 |
+| 真 3D 空间结构 / 材质 / 电影级 CG（芯片拆解、建筑生长、机械原理） | `blender` | ✅ V1 |
 | 真终端操作教学（安装 / 配置 / 命令执行） | `terminal` | ✅ V2 |
 | 产品宣传 / 社交短视频 / PR walkthrough | `hyperframes` | ⏸ V3 |
 
-**判定不是看题材名，是看解说是否在连续操作符号**：
-「傅里叶变换在干什么」→ remotion（讲直觉）；「从傅里叶级数推导傅里叶变换」→ manim（连续推导）。
+**判定不是看题材名，是看解说在连续操作什么**：
+「傅里叶变换在干什么」→ remotion（讲直觉）；「从傅里叶级数推导傅里叶变换」→ manim（连续推导）；
+「CPU 芯片内部结构拆解」→ blender（要绕着看、要剖面、要材质）。
 
 未实现的后端命中时，**必须告知用户并说明降级方案**，不能静默换后端。
 （目前只有 `hyperframes` 未实现。）
@@ -95,6 +97,20 @@ uv pip install --python ~/.venvs/video-craft/bin/python pyte   # 终端模拟器
 > 实测坑（详见 `backends/terminal/README.md` 零节）：
 > `record.sh` 的 PATH 必须含 `~/.local/bin`（uv 在那儿），否则录出「uv: command not found」。
 
+### blender 后端
+
+```bash
+brew install --cask blender          # 约 1.5G；CLI 链到 /opt/homebrew/bin/blender
+brew install --cask font-noto-sans-sc  # 中文文本（不装走系统回退，可能不一致）
+```
+
+> ⚠ **bpy 只能在 Blender 内置解释器里跑**，不能用 `~/.venvs/video-craft` 那个 venv
+> （后者只给 core/ 的 QC 脚本用）。这是 blender 后端最大的环境坑，详见
+> `backends/blender/README.md` §零。
+> ⚠ Blender 5.x **不读 `PYTHONPATH`**，场景脚本必须自己注入 `sys.path`（模板已带）。
+> ⚠ **渲染成本高一个数量级**：EEVEE 0.40 s/帧、Cycles 4.79 s/帧（1280×720）。
+> 默认 EEVEE，仅终片且非路径追踪不可时才上 Cycles。
+
 ## 目录结构
 
 ```text
@@ -124,6 +140,12 @@ video-craft/
     │   ├── scripts/
     │   ├── reference/
     │   └── README.md               环境实测结论（cairo/latex/pycairo）
+    ├── blender/                真 3D 片（芯片拆解/建筑生长/机械原理）
+    │   ├── template/               bpy 工程（common/ + scenes/）
+    │   ├── scripts/                render/preview/still/test_render/new_project
+    │   ├── reference/              storyboard/agent-build-rules/agent-qc-rules/style-guide
+    │   ├── examples/minimal-cube/  最小闭环样片
+    │   └── README.md               环境实测结论（bpy 解释器陷阱/EEVEE-Cycles 耗时）
     ├── hyperframes/           V3 预留
     │   └── README.md
     └── terminal/              终端教学片（asciinema 真录制）
@@ -157,6 +179,7 @@ video-craft/
 | remotion | 一个镜头（一句解说配一个画面） | `backends/remotion/reference/narration-storyboard.md` 的 `{S12.from-8}` 令牌 |
 | manim | 一个推导步 | `backends/manim/reference/storyboard.md` 的 DP 格式 |
 | terminal | 一条命令及其输出 | `backends/terminal/reference/storyboard.md` 的 SC 格式（声明「帧区间 + cast 源段」） |
+| blender | 一个物体 + 动作 + 时间区间 | `backends/blender/reference/storyboard.md` 的 OB 格式 |
 
 ## QC 阈值按后端调
 
@@ -171,6 +194,10 @@ python3 core/motion_check.py --frames fin_frames --shots DP01:1-170 --still-max 
 
 # terminal 教学片：等命令输出时静止更久（8s），关掉 hold（无离场概念）
 python3 core/motion_check.py --frames fin_frames --shots SC01:41-192,SC02:193-382 --still-max 8.0 --no-hold
+
+# blender 3D 片：同 manim 阈值（结构展示要停留时间）
+~/.venvs/video-craft/bin/python core/motion_check.py --frames fin_frames --shots OB01:1-308 --still-max 5.0 --no-hold
+
 ```
 
 ## 硬性原则（所有后端通用）
@@ -188,6 +215,7 @@ python3 core/motion_check.py --frames fin_frames --shots SC01:41-192,SC02:193-38
 - manim 后端：**V1 无样片**，只验证了最小闭环。完整标尺样片留 V2。
 - terminal 后端：**V2 最小闭环**（19.3s / 3 SC），见 `backends/terminal/examples/term-demo/`。
   它是「链路验证」不是「质量标尺」——完整标尺样片留后续。
+- blender 后端：**V1 无样片**，只验证了最小闭环（`examples/minimal-cube/`，10.3s）。完整标尺样片留 V2。
 - 反面对照：`backends/remotion/examples/contrast/`
 
 ## 从 anything2explainer 迁移来的项目

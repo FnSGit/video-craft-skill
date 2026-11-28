@@ -12,7 +12,7 @@
 |---|---|---|---|
 | `remotion` | 黑底 MG 概念科普讲解（讲清 X 是什么 / 怎么运作） | ✅ 可用（从 anything2explainer 迁移） | `backends/remotion/reference/` |
 | `manim` | 连续公式推导 / 证明 / 符号变形 | ✅ 可用（V1 最小闭环，样片留 V2） | `backends/manim/reference/` |
-| `hyperframes` | 产品宣传 / 社交短视频 / PR walkthrough / HTML 原生动效 | ⏸ 未实现（回退 remotion） | `backends/hyperframes/README.md` |
+| `blender` | 真 3D 空间结构 / 材质 / 电影级 CG（芯片拆解、建筑生长、机械原理） | ✅ 可用（V1 最小闭环，样片留 V2） | `backends/blender/reference/` |
 | `terminal` | 真终端操作教学（安装 / 配置 / 命令执行） | ✅ 可用（V2 最小闭环） | `backends/terminal/README.md` |
 
 ---
@@ -72,7 +72,35 @@
 - 最小闭环已实测（19.3s / 3 个 SC），见 `backends/terminal/examples/term-demo/`
 - 未覆盖：片头章节卡/片尾、全屏 TUI（vim/less）录制、多 agent 并行录制
 
-### R4 → `remotion`（兜底）
+### R4 → `blender`
+
+**问：内容是否需要「真实 3D 空间结构 / 材质 / 电影级 CG」？**
+
+判定信号（满足任意两条即命中）：
+
+1. 主题的核心是**空间结构**：芯片内部、建筑剖面、机械传动、行星系、
+   分子构型、发动机缸体——观众必须「绕着看」才能懂
+2. 用户明确说了：3D / 三维 / 立体 / 拆解 / 剖面 / 内部结构 / 环绕 / 旋转展示
+3. 需要**材质真实感**：金属反光、玻璃折射、粗糙/光滑面对比
+4. 题材属于：工业设计、建筑可视化、机械原理、电子工程、产品 CG
+5. remotion/manim 都做不了——「图解」不够，要「真的造一个」
+
+**反信号（命中则不要走 blender）**：
+- 讲概念/直觉，2D 图示就够 → `remotion`
+- 连续公式推导 → `manim`
+- 平面示意（流程、层级、对比）→ `remotion`
+
+> **关键区分**：blender 的判据不是「题材是工科」，而是**「观众是否需要
+> 从多个角度理解一个空间结构」**。
+> 「CPU 缓存在干什么」→ remotion（讲直觉，2D 图够）
+> 「CPU 芯片内部结构拆解」→ blender（要绕着看、要剖面、要材质）
+
+> **成本警告（必须告知用户）**：blender 的渲染成本比 remotion/manim 高一个
+> 数量级。EEVEE 0.40 s/帧（30s 片 ≈ 6 分钟），Cycles 4.79 s/帧（30s 片 ≈ 24 分钟，
+> 3 分钟片 ≈ 7 小时）。**默认 EEVEE**，只有非路径追踪不可才上 Cycles。
+> 详见 `backends/blender/README.md` §一。
+
+### R5 → `remotion`（兜底）
 
 概念科普讲解：讲清楚 X 是什么 / 怎么运作 / 为什么重要。包括：
 - 技术原理解析（RAG、Transformer、注意力机制）
@@ -80,13 +108,12 @@
 - 工具/框架介绍
 - 领域知识科普
 
----
 
 ## 三、主会话判定流程
 
 ```
 1. 读用户主题
-2. 按 R1 → R2 → R3 → R4 顺序过判据树
+2. 按 R1 → R2 → R3 → R4 → R5 顺序过判据树
 3. 得到 backend 与命中理由
 4. 在确认点 1 一并输出：
 
@@ -143,10 +170,11 @@
    ```
    这既是给后续 agent 的信号，也是 QC 时的核对点。
 
-2. **按后端的阶段 3 分镜格式写分镜**——四个后端的分镜格式不同：
+2. **按后端的阶段 3 分镜格式写分镜**——已实现后端的分镜格式不同：
    - `remotion` → `backends/remotion/reference/narration-storyboard.md` 的镜头令牌
    - `manim` → `backends/manim/reference/storyboard.md` 的推导步格式
    - `terminal` → `backends/terminal/reference/storyboard.md` 的「一条命令及其输出」格式
+   - `blender` → `backends/blender/reference/storyboard.md` 的「一个物体 + 动作 + 时间区间」格式
 
 3. **用对应后端的 `new_project` 建项目**——目录结构和配置文件不同。
 
@@ -161,16 +189,19 @@
    - 期待"看到一个新图示/动画揭示某个结构" → `remotion`
    - 期待"看到命令真的跑起来" → `terminal`
    - 期待"看到品牌动效/产品画面" → `hyperframes`
+   - 期待"绕着这个物体看它的背面/内部" → `blender`
 
 2. **把解说词里的所有具体名词删掉，剩下的动词是什么？**
    - 代入/化简/展开/移项/求导 → `manim`
    - 是什么/怎么运作/为什么/比如 → `remotion`
    - 安装/运行/输入/执行/配置 → `terminal`
+   - 拆解/剖开/环绕/旋转/展示内部/长出来 → `blender`
 
 3. **这条片子的"每个节拍"单位是什么？**
    - 一个推导步 → `manim`
    - 一个镜头（一句解说配一个画面） → `remotion`
    - 一条命令及其输出 → `terminal`
    - 一个宣传点 → `hyperframes`
+   - 一个物体及其动作（位置/形态/可见性变化） → `blender`
 
 三问里有**两问以上指向同一后端**，就用它。
