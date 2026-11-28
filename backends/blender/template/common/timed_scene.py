@@ -325,17 +325,17 @@ class TimedScene:
         return ob
 
     def enter(self, ob, f_start, frames=20, final=1.0):
-        """从**指定绝对帧**起缩放入场（0→final）。
+        """从**指定绝对帧**起缩放入场（0→final，final 是标量倍率）。
 
-        与 show() 的区别：show() 的 until 是"最晚出现帧"且终态强制 (1,1,1)，
-        没法表达错峰入场和非等比薄板。enter() 直接指定起点帧。
+        与 show() 的区别：show() 的 until 是「最晚出现帧」且游标推进语义不同；
+        enter() 直接指定起点帧，适合错峰入场。
+
+        两者都**保留对象的非等比比例**（薄板不会被撑成正方体）。
         """
         s = self.to_scene_frame(f_start)
-        ob.scale = (0.0, 0.0, 0.0)
-        ob.keyframe_insert(data_path="scale", frame=s)
-        ob.scale = (final, final, final)
-        ob.keyframe_insert(data_path="scale", frame=s + frames)
-        self._smooth(ob, "scale", s + frames)
+        self._base_scale(ob)
+        self._set_scaled(ob, 0.0, s, smooth=False)
+        self._set_scaled(ob, final, s + frames)
         self._set_tail(ob, s + frames)
         return ob
 
@@ -368,6 +368,29 @@ class TimedScene:
                                 kp.interpolation = "BEZIER"
                                 kp.easing = easing
 
+    # ⚠ show/breathe/enter 都必须**保留对象原本的各轴比例**。
+    #   V1 硬写 (1,1,1) / (v,v,v)，会把 plate() 摆好的非等比薄板
+    #   （如 110px 宽 × 8px 厚 × 60px 高的卡片）撑成满屏正方体
+    #   —— 实测核心板 110px → 245px（三个构建 agent 各自撞上）。
+    #   做法：入场/呼吸只乘一个**标量**，各轴按原始相对比例缩放。
+
+    @staticmethod
+    def _base_scale(ob):
+        """对象的原始各轴比例（首次动作时快照，之后一直用）。"""
+        b = ob.get("vc_base_scale")
+        if b is None:
+            b = tuple(ob.scale)
+            ob["vc_base_scale"] = b
+        return tuple(b)
+
+    def _set_scaled(self, ob, k, frame, smooth=True):
+        """按标量 k 乘原始比例设 scale 并打帧（保留非等比）。"""
+        b = self._base_scale(ob)
+        ob.scale = (b[0] * k, b[1] * k, b[2] * k)
+        ob.keyframe_insert(data_path="scale", frame=frame)
+        if smooth:
+            self._smooth(ob, "scale", frame)
+
     def show(self, *obs, until: int, frames: int = 24):
         """入场：obs 从当前游标帧缩放 0→1，占用 frames 帧。
 
@@ -382,11 +405,9 @@ class TimedScene:
         for ob in obs:
             start = self._tail_frame(ob)
             n = min(frames, max(1, end - start))
-            ob.scale = (0.0, 0.0, 0.0)
-            ob.keyframe_insert(data_path="scale", frame=start)
-            ob.scale = (1.0, 1.0, 1.0)
-            ob.keyframe_insert(data_path="scale", frame=start + n)
-            self._smooth(ob, "scale", start + n)
+            self._base_scale(ob)                 # 先快照原始比例
+            self._set_scaled(ob, 0.0, start, smooth=False)
+            self._set_scaled(ob, 1.0, start + n)
             self._set_tail(ob, start + n)
 
     def hold(self, until: int):
@@ -420,12 +441,12 @@ class TimedScene:
             sign = -sign
         pts.append(1.0)
         step = span / (len(pts) - 1)
-        ob.scale = (1.0, 1.0, 1.0)
+        self._base_scale(ob)                     # 先快照原始比例
         ob.keyframe_insert(data_path="scale", frame=start)
+        self._set_scaled(ob, 1.0, start, smooth=False)
         for i, v in enumerate(pts[1:], 1):
             f = int(round(start + i * step))
-            ob.scale = (v, v, v)
-            ob.keyframe_insert(data_path="scale", frame=f)
+            self._set_scaled(ob, v, f, smooth=False)
         for f in (start, end):
             self._smooth(ob, "scale", f, easing="AUTO")
         self._set_tail(ob, end)

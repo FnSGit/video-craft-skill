@@ -98,24 +98,37 @@ scripts/still.sh OB01 <帧号> stills/OB01_<帧号>.png
 from PIL import Image
 import numpy as np
 a = np.asarray(Image.open("stills/OB01_0150.png").convert("L")).astype(int)
+mask = a > 60          # 墨迹掩码（不是行均值）
 
-# 1. 字幕墨迹行（应在 637–690）
-rm = a.mean(axis=1)
-sub = [y for y in range(0, 720, 2) if rm[y] > 60 and y > 500]
-assert 630 <= sub[0] and sub[-1] <= 695, f"字幕越界: {sub[0]}-{sub[-1]}"
+# 1. 字幕墨迹行（必须落在 637–690）
+#    ⚠ 不要用「行均值 rm[y] > 60」——那是在字幕**平躺压扁**时标定的：
+#      19 行墨迹挤在一起，单行均值才够 60。字幕立起后摊到 43 行，
+#      单行均值必然降到 ~13（实测），14 个镜头会全部误报 FAIL。
+sub = mask[637:691]
+ys = np.where(sub.any(axis=1))[0]
+assert len(ys) > 0, "字幕带内无墨迹（字幕没渲染出来？）"
+# 墨迹必须完整落在带内：不能贴住上/下边（贴边说明越界了）
+assert ys.min() > 0 and ys.max() < sub.shape[0] - 1, \
+       f"字幕墨迹 {ys.min()+637}-{ys.max()+637} 触到或超出 637-690"
 
-# 2. 主体 bbox（应在安全区内）
-ys, xs = np.where(a > 100)
-assert ys.min() > 100 and ys.max() < 637, "主体越界"
+# 2. 主体 bbox（内容区 90–630，剔除字幕带）
+content = mask[90:631]
+yc, xc = np.where(content)
+assert yc.min() > 0 and yc.max() < content.shape[0] - 1, \
+       f"主体触到内容区边界: {yc.min()+90}-{yc.max()+90}"
 
-# 3. 首尾帧动作可见性（diff 应 > 10000，否则是「旋转不可见」坑）
+# 3. 首尾帧动作可见性（diff > 10000，否则是「旋转不可见」坑）
 b = np.asarray(Image.open("stills/OB01_0300.png").convert("L")).astype(int)
 diff = int((np.abs(a - b) > 25).sum())
 assert diff > 10000, f"动作不可见: diff={diff}"
 
-# 4. 空场检测（主体占比 < 5% 且无大面积光 = 空）
-assert float((a > 100).mean()) > 0.05, "画面太空"
+# 4. 空场检测（墨迹占比 > 5%）
+assert float(mask.mean()) > 0.05, "画面太空"
 ```
+
+> 更省事的做法：用 `scenes/qc.py`（如果有）或直接看
+> `scripts/still.sh <OBxx> <帧> out.png` 出的图——**人眼扫一眼比写断言快**。
+> 断言的价值在于拦住「文字根本没渲染出来」这类静默失败。
 
 ---
 

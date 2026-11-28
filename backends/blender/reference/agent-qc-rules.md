@@ -111,19 +111,27 @@ ls fin_frames | wc -l          # 应 = 分镜表总帧数
 
 超了/少了 → 改场景 `until` 或分镜表。不改 → 多场景拼接字幕错位。
 
-#### B2. 字幕位置（墨迹必须落在 y637–690）
+#### B2. 字幕位置（墨迹必须落在 637–690 行）
 
 ```python
 from PIL import Image
 import numpy as np
 a = np.asarray(Image.open("stills/OB01_0150.png").convert("L")).astype(int)
-rm = a.mean(axis=1)
-sub = [y for y in range(0, 720, 2) if rm[y] > 60 and y > 500]
-assert 630 <= sub[0] and sub[-1] <= 695, f"字幕越界: {sub[0]}-{sub[-1]}"
+mask = a > 60                    # 墨迹掩码
+sub = mask[637:691]
+ys = np.where(sub.any(axis=1))[0]
+assert len(ys) > 0, "字幕带内无墨迹"
+assert ys.min() > 0 and ys.max() < sub.shape[0] - 1, \
+       f"字幕墨迹 {ys.min()+637}-{ys.max()+637} 触到或超出 637-690"
 ```
 
-> ⚠ `SUBTITLE_Y` 只在**默认机位**下标定过（README §零）。
-> 换机位必须重新标定。
+> ⚠ **两条曾经踩过的坑**：
+> 1. 不要用「行均值 `rm[y] > 60`」判字幕。那是在字幕**平躺压扁**时标定的
+>    （19 行墨迹挤在一起，单行均值才够 60）。字幕立起后摊到 43 行，
+>    单行均值降到 ~13（实测），**全片 14 个镜头都会误报 FAIL**。
+> 2. `SUBTITLE_Y` 是 V1 的错误常量（把景深当竖直轴）。现在字幕由
+>    `TimedScene._setup_subtitle()` 按屏幕行 663 自动摆，不需要手工标定。
+>    换机位才需要重新验证。
 
 #### B3. 物体在画面内（投影 bbox 不出安全区）
 
