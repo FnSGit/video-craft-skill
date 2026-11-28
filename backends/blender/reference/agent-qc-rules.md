@@ -211,7 +211,7 @@ $ frame_metrics.py --frames fin_frames --shots OB01:1-308 --bg flat
 
 | 项 | 判据 | 命令/方法 |
 |---|---|---|
-| 版式抽样 | 字幕带外无墨迹（631–636 / 691–706）、内容 90–630 | `STEP=25 spot_qc.py <帧目录> <项目根>` |
+| 版式抽样 | 字幕带外无墨迹（631–**635** / 691–706）、内容 90–630；636/690 留抗锯齿余量 | `STEP=25 spot_qc.py <帧目录> <项目根>` |
 | 节奏（成片） | 最长静止 ≤3s（**这是 blender 的真实阈值，见下表校准结论**） | `motion_check --frames fin_frames --shots ... --no-hold` |
 | 节奏（粗筛） | 最长静止 ≤5s，无 hold 判据 | `motion_check --still-max 5.0 --no-hold` |
 | 节奏（确认） | 全分辨率动作覆盖率 ≥20% | §二 第 2 层脚本 |
