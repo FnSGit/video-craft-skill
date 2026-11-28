@@ -311,3 +311,16 @@ API 断连（`Anthropic stream ended before message_stop`）不可预测，本�
 5. **修复入口优先 `tts_refit.py` 整句回填**（linear-function 项目有成品脚本，拷来加 `--language zh` 即用）：
    逐块→整句重合成但**帧号一字不动**（按原时隙放回，装不下自动升速至 1.35，20/71 句轻微溢出被句尾留白吸收）。
    比「重跑 tts_build → 全片镜头帧号重排」便宜一个数量级。
+
+## core 五脚本在新 venv 上的全量实测（2026-11-28）
+
+- **venv 位置已从 `~/.venvs/a2e` 改名为 `~/.venvs/video-craft`**（本节上方 242–248 行写的旧名已过期）。
+  实测可用配置：Python 3.13.15 + numpy 2.5.5 / pillow 13.0.0 / scipy 1.18.1 / edge-tts 7.3.1。
+  建法见 SKILL.md「前置依赖」；`ffmpeg` 仍是 `tts_build.py` 的隐藏依赖（`brew install ffmpeg`）。
+- **`frame_metrics.py` 必须带 `--shots`，全量扫会超时且零输出。** 在 linear-function（8609 帧）实测：
+  无参数 300 s 超时无产出、`--step 30` 120 s 超时无产出；而 `--shots SC01:1-200` 27.5 s、`--shots SC02:1-180` 21.9 s 均正常出表。
+  `--step` 只省逐帧读盘，省不掉「按镜头切片统计」的前置开销——**它不是全量扫描的解药，`--shots` 才是**。
+- **`motion_check.py` 与 `frame_metrics.py` 的全量成本差 40 倍**：同一份 8609 帧，`motion_check.py` 全量 6.8 s 跑完 26 镜头，
+  `frame_metrics.py` 单镜头就要 ~22 s。**节奏 QC 可以整片跑，构图 QC 必须按镜头跑**——派单时给 QC agent 的指令要分开写。
+- **`sheet.py` 的输出路径必须在项目内。** 它用 `os.path.relpath(frames_dir, dirname(out))` 生成图片相对路径；
+  输出到 `/tmp` 时得到 `../Users/fengshuai/…`，HTML 里图片全裂。写到项目根（如 `<root>/sheet.html`）才正确。
