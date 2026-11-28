@@ -22,8 +22,12 @@ SLUG=$(${PY:-python3} -c "import json;print(json.load(open('config.json'))['slug
 mkdir -p renders
 
 # 场景清单（scenes/OB*.py）
-SCENES=$(find scenes -maxdepth 1 -name 'OB*.py' 2>/dev/null | sed 's|scenes/||; s|\.py$||' | sort || true)
-[ -n "$SCENES" ] || { echo "scenes/ 下没有 OB*.py"; exit 1; }
+# VC_SCENES="OB03 OB05" 只渲染指定场景；配合 VC_KEEP_FRAMES=1 保留其他场景
+# 已渲的帧。改了一个场景后整套重渲要 50 分钟，这两条能把它降到几分钟。
+ALL_SCENES=$(find scenes -maxdepth 1 -name 'OB*.py' 2>/dev/null | sed 's|scenes/||; s|\.py$||' | sort || true)
+[ -n "$ALL_SCENES" ] || { echo "scenes/ 下没有 OB*.py"; exit 1; }
+SCENES=${VC_SCENES:-$ALL_SCENES}
+KEEP=${VC_KEEP_FRAMES:-0}
 
 # ---- frame_offset 注入：多场景拼接时字幕对齐的关键（同 manim 后端）----
 # 每个场景的关键帧是「场景内帧号」，拼接后要按全片绝对帧号查 timeline.json。
@@ -33,7 +37,11 @@ ${PY:-python3} scripts/gen_frame_offsets.py 2>/dev/null || true
 
 rm -rf "renders/parts_$V" && mkdir -p "renders/parts_$V"
 FRAMES_DIR="renders/frames_$V"
-rm -rf "$FRAMES_DIR" && mkdir -p "$FRAMES_DIR"
+if [ "$KEEP" = "1" ]; then
+  mkdir -p "$FRAMES_DIR"
+else
+  rm -rf "$FRAMES_DIR" && mkdir -p "$FRAMES_DIR"
+fi
 
 T0=$(date +%s)
 for S in $SCENES; do
