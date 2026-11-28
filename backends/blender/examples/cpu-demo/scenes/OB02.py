@@ -82,7 +82,17 @@ class OB02(TimedScene):
                          h_px=PKG_HALF * 2, thickness=0.26,
                          color=(0.42, 0.44, 0.49, 1.0))
         self.key(pkg, [(f5 - 8, 0.72), (f5, 1.0)])
-        self.breathe(pkg, until=end, amount=0.012, period=90)
+        # ⚠ 呼吸幅度必须按 **STEP=3 采样口径** 标定，不是「看着动了就行」。
+        #   motion_check 每 3 帧取一张、缩到 320×180，判据是逐段平均灰度变化 ≥0.35。
+        #   实测同一块 248px 板（f500→f503 这一段，振幅每 3 帧才走到 ~1/8 周期）：
+        #     amount 0.025 / period 70 → 0.071   ✗
+        #     amount 0.025 / period 60 → 0.118   ✗
+        #     amount 0.05  / period 60 → 0.264   ✗
+        #     amount 0.08  / period 60 → 0.419   ✓
+        #     amount 0.06  / period 26 → 0.747 / 0.646 / 0.471 ✓（三段全达标）
+        #   缩小周期是**最有效**的手段：振幅不变、同样时间走完更多个周期，
+        #   相邻采样帧的相位差更大。±6%/周期 26（0.87s）视觉上是轻微呼吸。
+        self.breathe(pkg, until=end, amount=0.06, period=26)
 
         # --- 盖下的裸片（紫强调：「底下真正干活的硅」）---
         # ⚠ 深度必须卡在「package 前表面」与「lid 后表面」之间。

@@ -229,9 +229,12 @@ class OB03(TimedScene):
 
         # ⚠ 标签必须放在板**外面**：die_8086 板占 218-514（灰底 RGB 90），
         #   深灰标签（DIM）落在板上读不清（实测 512 压板底边、272 在板内顶部，
-        #   两版都只读出半行）。放板上方 py=140 → 墨迹 116-164，与板留 54px。
+        #   两版都只读出半行）。放板上方 → 墨迹落 124-172，与板留 46px。
+        # ⚠ py 还要给 dolly 留余量：本镜推到 cam y=−6.20（屏高 ×1.16），
+        #   离画面中心越远放大越多。py=140 时入场帧 f1486 顶行到 **89**，
+        #   越内容上界 90 一行（spot_qc 成片逐帧报出）。py=152 → 顶行 ~101。
         room_label = self.caption("一个大型会议室", name="room_label", px=975,
-                                  py=140, ink=style.INK_SMALL, color=style.DIM,
+                                  py=152, ink=style.INK_SMALL, color=style.DIM,
                                   emission=style.DIM, emission_strength=0.55)
         self.phase(room_label, [(f12 + 4, 0.0), (f12 + 22, 1.0)],
                    breathe_until=f13, amount=0.02, period=65,
