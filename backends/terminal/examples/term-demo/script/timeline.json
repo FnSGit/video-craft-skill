@@ -1,0 +1,109 @@
+{
+ "fps": 30,
+ "total_frames": 578,
+ "engine": "edge",
+ "voice": "zh-CN-YunxiNeural",
+ "rate": "+0%",
+ "gap": 10,
+ "para_gap": 20,
+ "chapter_gap": 45,
+ "lead": 40,
+ "tail": 90,
+ "lang": "zh",
+ "chapters": [],
+ "sentences": [
+  {
+   "id": "S01",
+   "chapter": 0,
+   "from": 41,
+   "to": 112,
+   "text": "这台机器上已经有 Python 了",
+   "para": false,
+   "subs": [
+    {
+     "from": 41,
+     "to": 112,
+     "text": "这台机器上已经有 Python 了"
+    }
+   ]
+  },
+  {
+   "id": "S02",
+   "chapter": 0,
+   "from": 123,
+   "to": 162,
+   "text": "我们先确认它的版本",
+   "para": true,
+   "subs": [
+    {
+     "from": 123,
+     "to": 162,
+     "text": "我们先确认它的版本"
+    }
+   ]
+  },
+  {
+   "id": "S03",
+   "chapter": 0,
+   "from": 193,
+   "to": 266,
+   "text": "uv 是 Python 的包管理器",
+   "para": false,
+   "subs": [
+    {
+     "from": 193,
+     "to": 266,
+     "text": "uv 是 Python 的包管理器"
+    }
+   ]
+  },
+  {
+   "id": "S04",
+   "chapter": 0,
+   "from": 277,
+   "to": 352,
+   "text": "一条命令就能把项目环境建好",
+   "para": true,
+   "subs": [
+    {
+     "from": 277,
+     "to": 352,
+     "text": "一条命令就能把项目环境建好"
+    }
+   ]
+  },
+  {
+   "id": "S05",
+   "chapter": 0,
+   "from": 383,
+   "to": 412,
+   "text": "依赖装完",
+   "para": false,
+   "subs": [
+    {
+     "from": 383,
+     "to": 412,
+     "text": "依赖装完"
+    }
+   ]
+  },
+  {
+   "id": "S06",
+   "chapter": 0,
+   "from": 423,
+   "to": 478,
+   "text": "这个项目就可以直接跑了",
+   "para": true,
+   "subs": [
+    {
+     "from": 423,
+     "to": 478,
+     "text": "这个项目就可以直接跑了"
+    }
+   ]
+  }
+ ],
+ "chars": 66,
+ "words": 11,
+ "speech_sec": 11.6
+}

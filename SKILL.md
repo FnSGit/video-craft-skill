@@ -48,13 +48,14 @@ description: 把任意主题做成视频，按内容形态自动选择渲染后�
 |---|---|---|
 | 连续公式推导 / 证明 / 符号变形 | `manim` | ✅ V1 |
 | 概念科普讲解（X 是什么 / 怎么运作 / 为什么） | `remotion` | ✅ V1 |
-| 真终端操作教学（安装 / 配置 / 命令执行） | `terminal` | ⏸ V2 |
+| 真终端操作教学（安装 / 配置 / 命令执行） | `terminal` | ✅ V2 |
 | 产品宣传 / 社交短视频 / PR walkthrough | `hyperframes` | ⏸ V3 |
 
 **判定不是看题材名，是看解说是否在连续操作符号**：
 「傅里叶变换在干什么」→ remotion（讲直觉）；「从傅里叶级数推导傅里叶变换」→ manim（连续推导）。
 
 未实现的后端命中时，**必须告知用户并说明降级方案**，不能静默换后端。
+（目前只有 `hyperframes` 未实现。）
 
 ## 前置依赖（新机器必读）
 
@@ -83,8 +84,16 @@ brew install pkg-config cairo pango     # pycairo 编译必需，缺了 manim �
 brew install --cask basictex            # MathTex 真公式排版必需；缺了退回 ASCII 近似
 ```
 
-> 不装 basictex 也能跑（自动 `MANIM_TEX=text`），但公式只能用 `a/b` 这种 ASCII 近似。
-> **推导片必须装 basictex**——公式排版质量是推导片的生命线。
+### terminal 后端
+
+```bash
+brew install asciinema      # 录制（v3.2.1 实测）
+brew install --cask font-fira-code font-noto-sans-sc   # 等宽字符 + 中文字幕
+uv pip install --python ~/.venvs/video-craft/bin/python pyte   # 终端模拟器（读 .cast）
+```
+
+> 实测坑（详见 `backends/terminal/README.md` 零节）：
+> `record.sh` 的 PATH 必须含 `~/.local/bin`（uv 在那儿），否则录出「uv: command not found」。
 
 ## 目录结构
 
@@ -117,8 +126,12 @@ video-craft/
     │   └── README.md               环境实测结论（cairo/latex/pycairo）
     ├── hyperframes/           V3 预留
     │   └── README.md
-    └── terminal/              V2 预留（用户已确认必做）
-        └── README.md
+    └── terminal/              终端教学片（asciinema 真录制）
+        ├── template/               解说词 + 分镜源 + recordings/commands.sh
+        ├── scripts/                record/render/preview/still/cast2frames/tts_refit/new_project
+        ├── reference/              storyboard/style-guide/agent-build-rules/agent-qc-rules
+        ├── README.md               环境实测结论（asciinema/pyte/字体）
+        └── examples/term-demo/     最小闭环样片（19.3s / 3 SC）
 ```
 
 ## 核心文件速查
@@ -143,6 +156,7 @@ video-craft/
 |---|---|---|
 | remotion | 一个镜头（一句解说配一个画面） | `backends/remotion/reference/narration-storyboard.md` 的 `{S12.from-8}` 令牌 |
 | manim | 一个推导步 | `backends/manim/reference/storyboard.md` 的 DP 格式 |
+| terminal | 一条命令及其输出 | `backends/terminal/reference/storyboard.md` 的 SC 格式（声明「帧区间 + cast 源段」） |
 
 ## QC 阈值按后端调
 
@@ -155,7 +169,8 @@ python3 core/motion_check.py --frames fin_frames
 # manim 推导片：静止上限放宽到 5s（操作后要留时间看清），关掉 hold 判据（无离场概念）
 python3 core/motion_check.py --frames fin_frames --shots DP01:1-170 --still-max 5.0 --no-hold
 
-# terminal 教学片（V2）：等命令输出时静止更久，预计 8-10s
+# terminal 教学片：等命令输出时静止更久（8s），关掉 hold（无离场概念）
+python3 core/motion_check.py --frames fin_frames --shots SC01:41-192,SC02:193-382 --still-max 8.0 --no-hold
 ```
 
 ## 硬性原则（所有后端通用）
@@ -171,6 +186,8 @@ python3 core/motion_check.py --frames fin_frames --shots DP01:1-170 --still-max 
 - remotion 后端：`backends/remotion/examples/rag/`（4′35″，44 句、44 镜头）
   —— 开工前先看 `examples/rag/frames/overview_*.jpg` 建立标尺。
 - manim 后端：**V1 无样片**，只验证了最小闭环。完整标尺样片留 V2。
+- terminal 后端：**V2 最小闭环**（19.3s / 3 SC），见 `backends/terminal/examples/term-demo/`。
+  它是「链路验证」不是「质量标尺」——完整标尺样片留后续。
 - 反面对照：`backends/remotion/examples/contrast/`
 
 ## 从 anything2explainer 迁移来的项目

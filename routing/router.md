@@ -13,7 +13,7 @@
 | `remotion` | 黑底 MG 概念科普讲解（讲清 X 是什么 / 怎么运作） | ✅ 可用（从 anything2explainer 迁移） | `backends/remotion/reference/` |
 | `manim` | 连续公式推导 / 证明 / 符号变形 | ✅ 可用（V1 最小闭环，样片留 V2） | `backends/manim/reference/` |
 | `hyperframes` | 产品宣传 / 社交短视频 / PR walkthrough / HTML 原生动效 | ⏸ 未实现（回退 remotion） | `backends/hyperframes/README.md` |
-| `terminal` | 真终端操作教学（安装 / 配置 / 命令执行） | ⏸ 未实现（V2 必做，真终端录制） | `backends/terminal/README.md` |
+| `terminal` | 真终端操作教学（安装 / 配置 / 命令执行） | ✅ 可用（V2 最小闭环） | `backends/terminal/README.md` |
 
 ---
 
@@ -55,7 +55,7 @@
 **V1 行为**：告知用户「这个题材更适合 hyperframes 后端，但 V1 还没实现；
 先用 remotion 做，会按横屏 1280×720 出片，想要竖屏/强品牌视觉需要等 V3」。
 
-### R3 → `terminal`（V1 未实现，回退 `remotion` + `CodeBlock` 并告知）
+### R3 → `terminal`（✅ V2 已实现：asciinema 真终端录制）
 
 **问：内容是「命令行操作 / 环境搭建 / 敲代码教学」为主体？**
 
@@ -64,9 +64,13 @@
 2. 用户明确要求"看到真实敲命令""看到终端输出""看到报错现场"
 3. 内容主体是命令序列而非概念
 
-**V1 行为**：告知用户「真终端录制后端 V2 才做；V1 用 remotion 的 `CodeBlock` 图元
-做代码卡演示——能讲清概念和代码结构，但**不是真实执行的终端**。
-如果你的片子必须有真实命令输出，建议等 V2 或改用 OBS 录屏后期配音」。
+**行为**：走 terminal 后端。实现要点与用法见 `backends/terminal/README.md`：
+
+- 画面来自 `asciinema rec` 的真实录制（`.cast`），不是画的代码卡
+- 时间对齐原则：**录制时长是基准，配音按录制结果回填**
+  （`scripts/tts_refit.py` 整句回填、帧号不动）
+- 最小闭环已实测（19.3s / 3 个 SC），见 `backends/terminal/examples/term-demo/`
+- 未覆盖：片头章节卡/片尾、全屏 TUI（vim/less）录制、多 agent 并行录制
 
 ### R4 → `remotion`（兜底）
 
@@ -120,7 +124,7 @@
 | 矩阵乘法结合律的证明 | `manim` | 证明 |
 | 注意力机制是怎么工作的 | `remotion` | 概念 + 图示 |
 | Transformer 架构解析 | `remotion` | 概念讲解 |
-| 安装 Python 并跑第一个程序 | `terminal`（V1 回退 remotion） | 真实命令执行 |
+| 安装 Python 并跑第一个程序 | `terminal` | 真实命令执行 |
 | Python 的 list 和 tuple 有什么区别 | `remotion` | 概念讲解 |
 | 什么是装饰器 | `remotion` | 概念讲解 |
 | 我们产品 2.0 发布了 | `hyperframes`（V1 回退 remotion） | 产品宣传 |
@@ -142,7 +146,7 @@
 2. **按后端的阶段 3 分镜格式写分镜**——四个后端的分镜格式不同：
    - `remotion` → `backends/remotion/reference/narration-storyboard.md` 的镜头令牌
    - `manim` → `backends/manim/reference/storyboard.md` 的推导步格式
-   - 其它后端未实现
+   - `terminal` → `backends/terminal/reference/storyboard.md` 的「一条命令及其输出」格式
 
 3. **用对应后端的 `new_project` 建项目**——目录结构和配置文件不同。
 
