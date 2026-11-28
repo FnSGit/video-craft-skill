@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""抽样版式 QC：字幕带 / 内容界 / 空场 / 章节对账。
+
+对 renders/frames_v1 下每个场景每 STEP 帧抽一张，按**修正后的判据**检查：
+  · 字幕：墨迹可以贴带边（637 或 690 那一行有墨迹是正常的，字形含逗号/下伸部
+    会恰好填满），**判据是「带外无墨迹」**（620–636 与 691–706 必须干净）
+  · 无字幕：只有该全片帧本应有字幕（timeline 有覆盖）才报错；句间/段间空缺
+    是 tts_build 有意留的停顿，不算缺陷
+  · 内容：墨迹不得进入 90–630 之外（含字幕带）
+  · 空场：全画面墨迹占比 < 2% 报「偏空」（只报不判，供人看）
+
+用法：STEP=20 python3 spot_qc.py renders/frames_v1 [项目根]
+"""
+import glob
+import json
+import os
+import sys
+
+import numpy as np
+from PIL import Image
+
+STEP = int(os.environ.get("STEP", "20"))
+frames_dir = sys.argv[1] if len(sys.argv) > 1 else "renders/frames_v1"
+root = sys.argv[2] if len(sys.argv) > 2 else os.getcwd()
+
+offs = json.load(open(os.path.join(root, ".frame_offsets.json")))
+tl = json.load(open(os.path.join(root, "script", "timeline.json")))
+
+# 全片帧 → 该帧应显示的字幕文本（None = 句间/段间停顿，无字幕）
+def expected_sub(af):
+    for s in tl["sentences"]:
+        for sub in s.get("subs", []):
+            if int(sub["from"]) <= af <= int(sub["to"]):
+                return sub["text"]
+    return None
+
+
+bad = []
+for scene_dir in sorted(glob.glob(f"{frames_dir}/OB*")):
+    name = os.path.basename(scene_dir)
+    files = sorted(glob.glob(f"{scene_dir}/f_*.jpg"))
+    if not files:
+        print(f"{name}: 无帧")
+        continue
+    base = int(offs[name]["start"])
+    picks = range(0, len(files), STEP)
+    issues = []
+    empty = 0
+    for i in picks:
+        a = np.asarray(Image.open(files[i]).convert("L")).astype(int)
+        m = a > 60
+        af = base + i
+        tag = f"f{files[i][-8:-4]}(全片{af})"
+        prose = []
+
+        # 1. 字幕：带外无墨迹
+        if m[620:637].any() or m[691:706].any():
+            prose.append("字幕墨迹渗出带外")
+
+        # 2. 有字幕 vs 无字幕
+        want = expected_sub(af)
+        has = m[637:691].any()
+        if want and not has:
+            prose.append(f"应有字幕「{want}」但带内空")
+        if not want and has:
+            prose.append("不应有字幕但带内有墨迹")
+
+        # 3. 内容区
+        cont = m[90:631]
+        if not cont.any():
+            prose.append("内容区空")
+        elif m[60:90].any():
+            prose.append("内容墨迹越过上界 90")
+
+        # 4. 空场（只报）
+        if m.mean() < 0.02:
+            empty += 1
+
+        if prose:
+            issues.append(f"{tag} " + " / ".join(prose))
+
+    n = len(list(picks))
+    print(f"{name}: {len(files)} 帧, 抽 {n} → "
+          f"{'PASS' if not issues else f'{len(issues)}/{n} 异常'}"
+          + (f"（{empty} 张偏空）" if empty else ""))
+    for it in issues[:5]:
+        print(f"    {it}")
+    if issues:
+        bad.append(name)
+
+print("\n异常场景:", bad or "无")
+sys.exit(1 if bad else 0)

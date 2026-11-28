@@ -43,6 +43,7 @@ BG = BLACK
 EMISSION_MAX_ACCENT = 0.55   # 白底 + 彩光（单面光）
 EMISSION_MAX_TINTED = 0.70   # 彩底 + 彩光（单面光）
 EMISSION_MAX_TINTED_2L = 0.25  # 彩底 + 彩光 + 双面光
+EMISSION_MAX_WHITE = 2.0     # 纯白自发光（无色相可截，只受亮度感约束）
 
 
 def clamp_emission(strength: float, emission=WHITE, base=WHITE) -> float:

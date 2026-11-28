@@ -144,7 +144,8 @@ video-craft/
     │   ├── template/               bpy 工程（common/ + scenes/）
     │   ├── scripts/                render/preview/still/test_render/new_project
     │   ├── reference/              storyboard/agent-build-rules/agent-qc-rules/style-guide
-    │   ├── examples/minimal-cube/  最小闭环样片
+    │   ├── examples/minimal-cube/  最小闭环样片（10.3s / 1 镜头）
+    │   ├── examples/cpu-demo/      质量标尺样片（3′56″ / 14 镜头 / 7093 帧）
     │   └── README.md               环境实测结论（bpy 解释器陷阱/EEVEE-Cycles 耗时）
     ├── hyperframes/           V3 预留
     │   └── README.md
@@ -215,7 +216,9 @@ python3 core/motion_check.py --frames fin_frames --shots SC01:41-192,SC02:193-38
 - manim 后端：**V1 无样片**，只验证了最小闭环。完整标尺样片留 V2。
 - terminal 后端：**V2 最小闭环**（19.3s / 3 SC），见 `backends/terminal/examples/term-demo/`。
   它是「链路验证」不是「质量标尺」——完整标尺样片留后续。
-- blender 后端：**V1 无样片**，只验证了最小闭环（`examples/minimal-cube/`，10.3s）。完整标尺样片留 V2。
+- blender 后端：`examples/cpu-demo/`（3′56″，7093 帧、14 镜头、**质量标尺**）
+  —— 开工前先看 `examples/cpu-demo/frames/overview_1..2.jpg` 建立标尺；
+  最小闭环见 `examples/minimal-cube/`（10.3s）。
 - 反面对照：`backends/remotion/examples/contrast/`
 
 ## 从 anything2explainer 迁移来的项目
