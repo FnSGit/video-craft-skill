@@ -518,17 +518,28 @@ class TimedScene:
     def _setup_subtitle(self):
         """按 timeline 的帧区间显示字幕（每块一个常驻对象 + 可见性关键帧）。
 
-        ⚠ 两处 V1 缺陷已修（2026-11-28 实测）：
-        1. 旧实现用 `nodes["Principled BSDF"]` 按**名字**取节点——界面语言
-           zh_HANS 下节点叫「原理化 BSDF」，100% KeyError，任何场景都渲不出。
+        ⚠ 四处实测踩过的缺陷（全部已修，2026-11-28）：
+
+        1. 节点按**名字**取（`nodes["Principled BSDF"]`）——zh_HANS 界面下
+           节点叫「原理化 BSDF」，100% KeyError，任何场景都渲不出图。
            改按 type 取（style._bsdf）。
-        2. 旧实现让字幕**平躺**（法线 +Z，与相机视线夹角 86.3°），
-           实测墨迹只有 25px（期望 44px），且位置漂到字幕带之外。
-           改立起（rotation_euler=(π/2,0,0)）并按屏幕行 663 对齐。
+
+        2. 字幕**平躺**（法线 +Z 与相机视线夹角 86.3°），掠射压扁到 25px。
+           改立起 `rotation_euler=(π/2,0,0)` 并按屏幕行 663 对齐。
+
+        3. **区间外字幕被 clamp 到第 1 帧，全片 14 个镜头首帧都会叠字。**
+           `to_scene_frame()` 是 `max(1, abs - offset)`：镜头之外的字幕块
+           减完是负数、被夹到 1，于是每个镜头首帧都有几十块字幕同时可见。
+           实测（20 块字幕、场景覆盖 101-200）：scene f1 同时可见 **6 块**。
+           修法：只给与 `frame_span` 相交的块打关键帧，且把 f0/f1 夹进场景边界。
+
+        4. **重复文本互相覆盖。** 旧实现用 `sb.text` 做 dict key，同一文本
+           出现在两个时间段时，后一段的 hide 关键帧会盖掉前一段的 show。
+           （本片「晶体管」在 1655 与 6762 各出现一次。）
+           修法：key 用 `(text, frame)`，dict 的值改成列表。
 
         Blender 的 Text 改 body 不会自动重算几何（对齐会漂），所以每块字幕
-        建一个常驻对象，用 hide_render 关键帧切换——比改 body 稳，
-        且 QC 能从像素读出来。
+        建一个常驻对象，用 hide_render 关键帧切换。
         """
         import math
         from . import projection
@@ -538,38 +549,53 @@ class TimedScene:
         sub_py = projection.SUBTITLE_BASELINE_PX
         sub_size = p.ink_height(style.INK_SUBTITLE)
 
-        seen = []
+        # 本场景覆盖的全片帧区间（多场景拼接时由 .frame_offsets.json 给出）
+        a, b = self.frame_span or (1, tl.total_frames)
+
+        # 只处理与场景相交的字幕块，并按 (text, frame) 唯一化
+        blocks = []
         for sb in tl.all("sub"):
-            if sb.text in seen:
+            end = max(sb.end, sb.frame)
+            if end < a or sb.frame > b:
+                continue                      # 完全在镜头外——跳过（缺陷 3）
+            blocks.append(sb)
+        if not blocks:
+            return
+
+        made = {}
+        for sb in blocks:
+            key = (sb.text, sb.frame)
+            if key in made:
                 continue
-            seen.append(sb.text)
             x, y, z = p.to_world(p.w / 2.0, sub_py)
-            ob = self.text(sb.text, name=f"sub_{len(seen)}", loc=(x, y, z),
+            ob = self.text(sb.text, name=f"sub_{len(made)}", loc=(x, y, z),
                            size=sub_size, color=style.WHITE)
             ob.data.align_x = "CENTER"
             ob.data.align_y = "CENTER"
             ob.rotation_euler = (math.radians(90), 0.0, 0.0)
             # 黑底投影：Blender text 没有 stroke，用一层黑字垫在后面
             x2, y2, z2 = p.to_world(p.w / 2.0, sub_py + 3)
-            shadow = self.text(sb.text, name=f"sub_{len(seen)}_sh", loc=(x2, y2, z2),
+            shadow = self.text(sb.text, name=f"sub_{len(made)}_sh", loc=(x2, y2, z2),
                                size=sub_size * 1.03, color=style.BLACK)
             shadow.data.align_x = "CENTER"
             shadow.data.align_y = "CENTER"
             shadow.rotation_euler = (math.radians(90), 0.0, 0.0)
-            self._sub_objs[sb.text] = (ob, shadow)
+            made[key] = (ob, shadow)
             for o in (ob, shadow):
                 o.hide_render = True
                 o.keyframe_insert(data_path="hide_render", frame=1)
-        # 每个块在自己的帧区间打开/关闭
-        for sb in tl.all("sub"):
-            pair = self._sub_objs[sb.text]
-            f0 = self.to_scene_frame(sb.frame)
-            f1 = self.to_scene_frame(max(sb.end, sb.frame))
+
+        # 每块在自己的帧区间打开/关闭，f0/f1 夹进场景边界（缺陷 3）
+        for sb in blocks:
+            pair = made[(sb.text, sb.frame)]
+            f0 = self.to_scene_frame(max(sb.frame, a))
+            f1 = self.to_scene_frame(min(max(sb.end, sb.frame), b))
             for o in pair:
                 o.hide_render = False
                 o.keyframe_insert(data_path="hide_render", frame=f0)
                 o.hide_render = True
                 o.keyframe_insert(data_path="hide_render", frame=f1 + 1)
+        self._sub_objs = made
 
     # ---------- 输出 ----------
     def _render_frames(self):
