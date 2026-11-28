@@ -1,0 +1,49 @@
+{
+ "fps": 30,
+ "total_frames": 308,
+ "engine": "edge",
+ "voice": "zh-CN-YunxiNeural",
+ "rate": "+0%",
+ "gap": 10,
+ "para_gap": 20,
+ "chapter_gap": 45,
+ "lead": 40,
+ "tail": 90,
+ "lang": "zh",
+ "chapters": [],
+ "sentences": [
+  {
+   "id": "S01",
+   "chapter": 0,
+   "from": 41,
+   "to": 105,
+   "text": "一个立方体，只有六个面。",
+   "para": false,
+   "subs": [
+    {
+     "from": 41,
+     "to": 105,
+     "text": "一个立方体，只有六个面。"
+    }
+   ]
+  },
+  {
+   "id": "S02",
+   "chapter": 0,
+   "from": 116,
+   "to": 207,
+   "text": "把它旋转九十度，棱线就换了一个方向。",
+   "para": true,
+   "subs": [
+    {
+     "from": 116,
+     "to": 207,
+     "text": "把它旋转九十度，棱线就换了一个方向。"
+    }
+   ]
+  }
+ ],
+ "chars": 26,
+ "words": 2,
+ "speech_sec": 5.23
+}

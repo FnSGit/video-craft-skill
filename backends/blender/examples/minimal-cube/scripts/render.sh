@@ -1,0 +1,83 @@
+#!/bin/bash
+# 整片渲染：VC_ENGINE=eevee|cycles VER=v1 scripts/render.sh
+#   → renders/<slug>_v1.mp4 + fin_frames/（供 core/motion_check.py、core/frame_metrics.py 读）
+#
+# 引擎选择（这是 blender 后端与 manim/remotion 最大的差异）：
+#   eevee（默认）  实时光栅，秒级/帧 → 预览、QC 迭代、确认点 4 样片
+#   cycles          CPU 路径追踪，分钟/帧 → 仅终片（README 有实测耗时）
+# 默认 eevee 是**设计决策**：blender 的 Cycles 在 1280×720@64samples 上
+# 单帧就要 ~5s，一条 30 秒片 = 900 帧 = 75 分钟起步。用 EEVEE 迭代，终片再上 Cycles。
+set -e
+ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
+source "$ROOT/scripts/env.sh"          # BLENDER_BIN 等（见该文件注释）
+export PYTHONPATH="$ROOT:${PYTHONPATH:-}"
+export VC_ROOT="$ROOT"
+
+[ -x "${BLENDER_BIN:-}" ] || { echo "找不到 blender——先 brew install --cask blender"; exit 1; }
+
+ENGINE=${VC_ENGINE:-eevee}
+QUALITY=${VC_QUALITY:-final}
+V=${VER:-v1}
+SLUG=$(${PY:-python3} -c "import json;print(json.load(open('config.json'))['slug'])" 2>/dev/null || echo video)
+mkdir -p renders
+
+# 场景清单（scenes/OB*.py）
+SCENES=$(find scenes -maxdepth 1 -name 'OB*.py' 2>/dev/null | sed 's|scenes/||; s|\.py$||' | sort || true)
+[ -n "$SCENES" ] || { echo "scenes/ 下没有 OB*.py"; exit 1; }
+
+# ---- frame_offset 注入：多场景拼接时字幕对齐的关键（同 manim 后端）----
+# 每个场景的关键帧是「场景内帧号」，拼接后要按全片绝对帧号查 timeline.json。
+# render.sh 从分镜表.md 读每个 OBxx 的帧区间生成 .frame_offsets.json，
+# 由 common/timed_scene.py 在渲染时读取。
+${PY:-python3} scripts/gen_frame_offsets.py 2>/dev/null || true
+
+rm -rf "renders/parts_$V" && mkdir -p "renders/parts_$V"
+FRAMES_DIR="renders/frames_$V"
+rm -rf "$FRAMES_DIR" && mkdir -p "$FRAMES_DIR"
+
+T0=$(date +%s)
+for S in $SCENES; do
+  echo "render $S (engine=$ENGINE quality=$QUALITY) ..."
+  # 输出到场景自己的帧目录，最后统一抽成 fin_frames/（与 core 的 f_%04d.jpg 契约一致）
+  OUT="$FRAMES_DIR/$S"
+  mkdir -p "$OUT"
+  # 不吞输出：blender 的 traceback 要能看到
+  VC_ENGINE="$ENGINE" VC_QUALITY="$QUALITY" VC_FRAMES_OUT="$OUT/f_####" \
+    "$BLENDER_BIN" --background --python "scenes/$S.py" || {
+    echo "RENDER FAILED: $S —— 重跑一次看详细错误："
+    echo "  VC_ENGINE=$ENGINE $BLENDER_BIN --background --python scenes/$S.py"
+    exit 1
+  }
+  N=$(find "$OUT" -type f | wc -l | tr -d ' ')
+  echo "  $S: $N frames"
+  [ "$N" -gt 0 ] || { echo "RENDER FAILED: $S 没输出帧"; exit 1; }
+done
+T1=$(date +%s)
+echo "frames rendered in $((T1-T0))s ($ENGINE)"
+
+# 拼接帧序列 → mp4（用 blender 的 ffmpeg 设置比系统 ffmpeg 稳）
+MP4="renders/${SLUG}_${V}.mp4"
+LIST="renders/parts_$V/list.txt"
+: > "$LIST"
+# 帧号跨场景连续：直接按文件名排序 concat（f_0001…f_NNNN）
+for S in $SCENES; do
+  for f in "$FRAMES_DIR/$S"/f_*.jpg; do
+    [ -f "$f" ] && echo "file '$f'" >> "$LIST"
+  done
+done
+# 用绝对路径（ffmpeg concat 的 file 条目相对 list 文件所在目录解析）
+sed -i '' "s|^file '|file '$ROOT/|" "$LIST" 2>/dev/null || sed -i "s|^file '|file '$ROOT/|" "$LIST"
+ffmpeg -v error -y -f concat -safe 0 -i "$LIST" -r "${FPS:-30}" \
+  -c:v libx264 -pix_fmt yuv420p -crf 18 -preset medium "$MP4"
+[ -s "$MP4" ] || { echo "RENDER FAILED: ffmpeg 没产出 $MP4"; exit 1; }
+
+# fin_frames/：core 的 motion_check/frame_metrics/sheet 都消费 f_%04d.jpg
+rm -rf fin_frames && mkdir -p fin_frames
+ffmpeg -v error -y -i "$MP4" -q:v 4 fin_frames/f_%04d.jpg
+NFR=$(find fin_frames -type f | wc -l | tr -d ' ')
+[ "$NFR" -gt 0 ] || { echo "RENDER FAILED: fin_frames 空"; exit 1; }
+echo "$NFR" > fin_count.txt
+# sheet.py 输出必须在项目内（core/lessons.md：输出到 /tmp 会得到 ../Users/… 相对路径，图片全裂）
+${PY:-python3} scripts/sheet.py fin_frames "renders/sheet_${V}.html" 60 || true
+T2=$(date +%s)
+echo "done: $MP4 ($NFR frames, $((T2-T0))s total, engine=$ENGINE)"
