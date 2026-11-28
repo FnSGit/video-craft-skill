@@ -250,6 +250,10 @@ tl.to_seconds(116)        # → 3.87
 ~/.venvs/video-craft/bin/python backends/blender/template/common/test_timeline.py
 # Ran 12 tests in 0.002s — OK
 ```
+> ⚠ **12 个用例里有 9 个依赖 manim 样片的 timeline.json**（`TestWithRealTimeline`）。
+> 在 skill 仓库内跑全过；但 `new_project.sh` 建出的新项目里那 9 个会 **skip**
+> （新项目没有 `backends/manim/`）。想跑全套就在 skill 仓库内跑上面这条命令。
+
 
 ---
 
