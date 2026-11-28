@@ -107,9 +107,8 @@ mask = a > 60          # 墨迹掩码（不是行均值）
 sub = mask[637:691]
 ys = np.where(sub.any(axis=1))[0]
 assert len(ys) > 0, "字幕带内无墨迹（字幕没渲染出来？）"
-# 墨迹必须完整落在带内：不能贴住上/下边（贴边说明越界了）
-assert ys.min() > 0 and ys.max() < sub.shape[0] - 1, \
-       f"字幕墨迹 {ys.min()+637}-{ys.max()+637} 触到或超出 637-690"
+# 判据：带外无墨迹（触边正常——字形可恰好填满带）
+assert not mask[625:637].any() and not mask[691:701].any(), "字幕墨迹渗出字幕带"
 
 # 2. 主体 bbox（内容区 90–630，剔除字幕带）
 content = mask[90:631]

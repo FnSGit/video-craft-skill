@@ -251,9 +251,31 @@ class TimedScene:
     #   下面这些方法把「立起 + 按屏幕像素定位 + 按墨迹像素定字号」一次做完。
 
     def proj(self):
-        """默认机位的投影换算器（common/projection.py）。"""
+        """**按当前场景真实相机**构造投影换算器（common/projection.py）。
+
+        ⚠ 旧版返回硬编码默认机位（cam_loc=(0,-7.2,0.9)）。任何改了机位的
+        场景（dolly 推近、固定 6.6 特写）用它算出来的位置全是错的——
+        实测：按 7.2 算出的字幕世界坐标，在真实 6.6 机位下落到 **row 700**
+        （期望 663，带 637-690），直接越界出画（构建 agent 报，第三次了）。
+        现在读 scene.camera 的实际 location/rotation/lens/sensor，
+        机位一改自动跟着对。
+        """
         from . import projection
-        return projection.projection()
+        cam = self.scene.camera
+        if cam is None:
+            return projection.projection()
+        r = self.scene.render
+        # ⚠ 用**基准分辨率**，不乘 resolution_percentage：px 坐标是按
+        #   1280×720 画幅签的契约，640×360 预览只是同一世界的 2 倍缩小采样，
+        #   不能把 py=663 重新解释成 640×360 下的 row 331。
+        return projection.Projection(
+            width=r.resolution_x,
+            height=r.resolution_y,
+            cam_loc=tuple(cam.location),
+            cam_rot_x=cam.rotation_euler.x,
+            focal_mm=cam.data.lens,
+            sensor_width_mm=cam.data.sensor_width,
+        )
 
     def caption(self, body, name="caption", px=640, py=360, ink=None,
                 color=style.WHITE, emission=None, emission_strength=0.0,
