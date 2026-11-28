@@ -140,8 +140,17 @@ class TimedScene:
         return self._tl
 
     def to_scene_frame(self, absolute: int) -> int:
-        """全片绝对帧号 → 场景内帧号（bpy 关键帧用）。"""
-        return max(1, absolute - self.frame_offset)
+        """全片绝对帧号 → 场景内帧号（bpy 关键帧用）。
+
+        ⚠ **不做下限 clamp**。旧版是 `max(1, absolute - frame_offset)`，
+        导致 `frame_offset≠0` 的场景没法把入场起点放在渲染首帧之前：
+        `to_scene_frame(471-24)=1`，于是入场起点正好压在可见首帧上，
+        首帧 scale=0、画面占比 0.003、主体 bbox 为空（OB02 实测踩到）。
+        现在返回负帧号，bpy 对**负帧关键帧**求值是正常的
+        （实测 f-20 到 f4 的入场在 f1 求值得 0.78，无异常）。
+        需要「至少第 1 帧」的调用方自己 max(1, ...)。
+        """
+        return absolute - self.frame_offset
 
     def to_absolute(self, scene_frame: int) -> int:
         return scene_frame + self.frame_offset
@@ -305,6 +314,10 @@ class TimedScene:
         ob = self.cube(name, loc=(x, y, z), size=1.0, color=color,
                        emission=emission, emission_strength=emission_strength)
         ob.scale = (w_px / ppu, thickness, h_px / ppu)
+        # ⚠ 基准比例必须**建完立刻**快照。lazy 快照会抓到之后被
+        #   `key_at(ob, f, scale=(0,0,0))` 改过的值，于是 base=(0,0,0)、
+        #   后续所有入场/呼吸都退化成 0（实测踩到）。
+        ob["vc_base_scale"] = tuple(ob.scale)
         return ob
 
     def ball(self, name="ball", px=640, py=360, r_px=20.0,
@@ -376,7 +389,12 @@ class TimedScene:
 
     @staticmethod
     def _base_scale(ob):
-        """对象的原始各轴比例（首次动作时快照，之后一直用）。"""
+        """对象的原始各轴比例。
+
+        plate()/ball() 等按像素建对象时已写入 `vc_base_scale`；
+        其余（cube/text）走 lazy 快照。**不要在 key_at 改过 scale 之后
+        才第一次调用**——那时抓到的基准已经是 0 或别的值。
+        """
         b = ob.get("vc_base_scale")
         if b is None:
             b = tuple(ob.scale)
@@ -489,11 +507,43 @@ class TimedScene:
         self._set_tail(ob, start + n)
 
     def key_at(self, ob, frame_abs: int, **props):
-        """在绝对帧 frame_abs 上给 ob 打关键帧（loc/rot/scale）。"""
+        """在绝对帧 frame_abs 上给 ob 打关键帧（loc/rot/scale）。
+
+        ⚠ 会推进该对象的 per-object 游标到 `frame_abs`。旧版不推进，
+        于是 `key_at(ob, f1, scale=0)` 之后再调 `breathe(ob, until=...)`，
+        breathe 会从**旧游标**起铺 scale 关键帧、把这些手写帧覆盖掉
+        （实测：想设 f475 不可见，结果首帧就满尺寸出现）。
+        """
         f = self.to_scene_frame(frame_abs)
         for path, value in props.items():
             setattr(ob, path, value)
             ob.keyframe_insert(data_path=path, frame=f)
+            self._drop_keys_after(ob, path, f)
+        self._set_tail(ob, f)
+
+    @staticmethod
+    def _drop_keys_after(ob, path, frame):
+        """删掉 ob 在 `path` 上帧号 > frame 的关键帧。
+
+        ⚠ 为什么必须删：`breathe(until=200)` 会把 scale 关键帧铺到 200；
+        之后 `key_at(ob, 190, scale=(0,0,0))` 想收尾消失，但 200 帧那个
+        breathe 关键帧会把值拉回 1.0——**物体消失两帧后又弹回来**
+        （实测 f190=0.0、f200=0.8148）。key_at 的语义是「从这一帧起
+        按这个值走」，所以它必须作废该帧之后同通道的旧关键帧。
+        """
+        act = ob.animation_data.action if ob.animation_data else None
+        if act is None:
+            return
+        for lay in act.layers:
+            for st in lay.strips:
+                for cb in st.channelbags:
+                    for fc in cb.fcurves:
+                        if fc.data_path != path:
+                            continue
+                        for kp in [k for k in fc.keyframe_points
+                                   if k.co[0] > frame + 1e-6]:
+                            fc.keyframe_points.remove(kp, fast=True)
+                        fc.update()
 
     # ---------- 动作游标（按对象跟踪）----------
     # ⚠ 曾经用「全局单游标」：title 的 breathe 把游标推到 f207 后，
@@ -591,8 +641,8 @@ class TimedScene:
         # 每块在自己的帧区间打开/关闭，f0/f1 夹进场景边界（缺陷 3）
         for sb in blocks:
             pair = made[(sb.text, sb.frame)]
-            f0 = self.to_scene_frame(max(sb.frame, a))
-            f1 = self.to_scene_frame(min(max(sb.end, sb.frame), b))
+            f0 = max(sb.frame, a) - self.frame_offset
+            f1 = min(max(sb.end, sb.frame), b) - self.frame_offset
             for o in pair:
                 o.hide_render = False
                 o.keyframe_insert(data_path="hide_render", frame=f0)
@@ -611,8 +661,8 @@ class TimedScene:
             bpy.ops.render.render(write_still=True)
             return
         a, b = (self.frame_span if self.frame_span else (1, tl.total_frames))
-        self.scene.frame_start = self.to_scene_frame(a)
-        self.scene.frame_end = self.to_scene_frame(b)
+        self.scene.frame_start = max(1, a - self.frame_offset)
+        self.scene.frame_end = b - self.frame_offset
         r.filepath = os.environ.get("VC_FRAMES_OUT", "/tmp/blender_frames/f_####")
         bpy.ops.render.render(animation=True)
 
