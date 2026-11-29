@@ -201,7 +201,8 @@ backends/blender/
 │   ├── new_project.sh          # 建项目骨架
 │   ├── render.sh               # --engine eevee|cycles → mp4 + fin_frames/
 │   ├── preview.sh              # 前 N 秒（强制 EEVEE + 640×360，出 mp4）
-│   ├── preview_blend.sh        # 生成可交互 .blend（14 镜头 scene + VSE 剪辑台）
+│   ├── preview_blend.sh        # 生成可交互 .blend（每镜头一个 scene + VSE 剪辑台）
+│   ├── preview_open.sh         # 在 GUI 里打开该 .blend（渲染着色 + 相机视角）
 │   ├── still.sh                # 单帧 PNG（视觉检查用）
 │   ├── test_render.sh          # 低画质快渲单个场景
 │   └── gen_frame_offsets.py    # 分镜表 → .frame_offsets.json（多场景字幕对齐）
@@ -388,9 +389,10 @@ scripts/still.sh OB01 150 stills/f_0150.png
 # 前 N 秒样片（确认点 4，强制 EEVEE + 640×360，出 mp4）
 scripts/preview.sh 30
 
-# 可交互预览工程（.blend，14 镜头各一个 scene + VSE 剪辑台按绝对帧号串联）
-bash scripts/preview_blend.sh          # 产出 renders/<slug>_preview.blend
-open -a /Applications/Blender.app renders/<slug>_preview.blend
+# 可交互预览工程（.blend，每镜头一个 scene + VSE 剪辑台按绝对帧号串联）
+bash scripts/preview_blend.sh           # 产出 renders/<slug>_preview.blend
+bash scripts/preview_open.sh OB03 448   # GUI 打开：渲染着色 + 相机视角 + 撑满视口
+bash scripts/preview_open.sh VIDEO_EDIT 1283   # 整片剪辑台（VSE 场景）
 
 # 整片渲染（默认 EEVEE）
 VC_ENGINE=eevee VER=v1 scripts/render.sh

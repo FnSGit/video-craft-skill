@@ -777,3 +777,22 @@ ob.matrix_parent_inverse.identity()
 0.27–1.33（灰阶 0–255），差异集中在字幕带（h264 量化 + AA），字幕带外
 >25 的差异仅 63 像素（0.007%）。说明「一镜头一 scene + scene strip」
 没有引入时间偏移。
+
+## 相机视角要撑满视口：用算子，不要手算 `view_camera_zoom`
+
+要把 Blender 视口的「相机视角」调到撑满窗口（默认四周留一圈灰边）：
+
+| 做法 | 结果 |
+|---|---|
+| `region_3d.view_camera_zoom = 1.35` | 几乎无变化 |
+| `= 2.0` | **反向缩小**（数值越小画面越大，0 = 贴合） |
+| `bpy.ops.view3d.view_center_camera()` + temp_override | 实测算出 **29.19**，画面正好撑满 |
+
+该属性的 soft 范围是 −30…600，语义是「对数缩放」，手算不可控。用算子。
+
+**必须带 `temp_override(window, area, region=WINDOW, space_data)`**，
+否则 `poll() failed, context is incorrect`（headless 直接调也一样）。
+
+同时：`shading.type = "RENDERED"` 只在**带窗口**的会话里有效，headless 存盘
+重开是 SOLID —— 所以「打开就是成片画面」这个体验必须由
+`preview_open.sh`（带窗口启动 + `_preview_view.py`）来给，不能靠 .blend 存状态。

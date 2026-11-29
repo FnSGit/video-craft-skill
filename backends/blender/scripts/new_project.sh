@@ -22,7 +22,8 @@ rsync -a --exclude '__pycache__' --exclude fin_frames --exclude media --exclude 
 # 后端脚本复制进项目（它们用 dirname($0)/.. 定位项目根）
 mkdir -p "$DEST/scripts"
 for s in render.sh preview.sh still.sh test_render.sh env.sh gen_frame_offsets.py \
-         assemble_frames.py preview_blend.sh preview_blend_build.py _preview_export_one.py; do
+         assemble_frames.py preview_blend.sh preview_blend_build.py \
+         _preview_export_one.py preview_open.sh _preview_view.py; do
   cp "$HERE/scripts/$s" "$DEST/scripts/"
 done
 # core/ 的中性脚本（tts_build / motion_check / frame_metrics / sheet）
