@@ -927,3 +927,35 @@ V1 的 `spot_qc.py` 用 `a > 60` 当「墨迹」。3D 片有**地面**（80–15
    （实测字幕算出来 row 678、实际渲染 1396）。
 3. **字幕 y 换算漏乘 depth**：`row = H/2 − f_px·y/depth` ⇒ `y = depth·(H/2−row)/f_px`。
    漏乘时字幕落 row 404 而不是 663。
+
+## Blender 5.x 的 Action 已改分层结构：`action.fcurves` 直接 AttributeError
+
+写 `cam_push()` 时想「把相机关键帧插值统一改成 BEZIER」，遍历
+`cam.animation_data.action.fcurves` —— 报错：
+
+    AttributeError: 'Action' object has no attribute 'fcurves'
+
+Blender 5.x 的 Action 改成了 **slotted/layered** 结构，fcurves 在
+`action.layers[0].strips[0].channelbags[...]` 里，顶层没有这个属性。
+而 `keyframe_insert()` 默认就是 BEZIER，根本不需要手动设 —— 直接删掉那段。
+
+**通则**：任何「遍历 fcurves 批量改插值/改手柄」的写法在 5.x 都要重写；
+能用 `keyframe_insert(..., options=...)` 或 `fcurve.modifiers` 表达的就别遍历。
+
+## 三点光下紫色还要再降一档：压基色，不要压 strength
+
+V1 的 `EMISSION_MAX_TINTED=0.70` 是**单面光**标定。3/4 机位的三点光
+（key 520 / fill 60 / rim 180）会再降一半以上，实测同一个立方体：
+
+| Base Color | strength | 均值 RGB | B−R 中位 | 判 |
+|---|---|---|---|---|
+| (0.30, 0.22, 0.62) | 0.55 | (220,197,247) | **+16** | 截白，紫几乎消失 |
+| (0.30, 0.22, 0.62) | 0.25 | (190,169,230) | +40 | 偏白 |
+| (0.20, 0.12, 0.55) | 0.30 | (176,151,231) | +56 | 可用 |
+| (0.20, 0.12, 0.55) | 0.20 | (164,138,224) | +62 | **推荐** |
+| (0.14, 0.08, 0.45) | 0.15 | (141,118,214) | **+85** | 强紫（主角） |
+
+**压 strength 只是变暗，压基色才保得住紫。** 判据：渲完量 `B−R 中位 ≥ +20`。
+
+这条比我之前记的「双面光 0.25」更彻底：V1 的紫件看着发白，一半原因就是
+0.55 的 strength 在三点光下只剩 +16。

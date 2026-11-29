@@ -546,10 +546,10 @@ class TimedScene:
                 cam.data.dof.focus_distance = base_focus / k
                 cam.data.dof.keyframe_insert("focus_distance",
                                             frame=self.to_scene_frame(f))
-        if ease:
-            for fc in cam.animation_data.action.fcurves:
-                for kp in fc.keyframe_points:
-                    kp.interpolation = "BEZIER"
+        # ⚠ 不要在这里遍历 fcurves 改插值：Blender 5.x 的 Action 已改成
+        #   分层结构（slotted actions），`action.fcurves` 直接 AttributeError
+        #   （实测 Blender 5.3：'Action' object has no attribute 'fcurves'）。
+        #   keyframe_insert 默认就是 BEZIER，不需要额外设置。
 
     def rgb_lights(self, key=1400, fill=260, rim=520):
         """三点光：主光 / 补光 / 轮廓光。单个面内要出现明暗梯度，靠的是侧光。"""

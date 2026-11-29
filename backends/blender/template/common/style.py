@@ -43,6 +43,12 @@ BG = BLACK
 EMISSION_MAX_ACCENT = 0.55   # 白底 + 彩光（单面光）
 EMISSION_MAX_TINTED = 0.70   # 彩底 + 彩光（单面光）
 EMISSION_MAX_TINTED_2L = 0.25  # 彩底 + 彩光 + 双面光
+# ⚠ **三点光（key+fill+rim）下还要再降**：实测同一个立方体
+#   base=(0.30,0.22,0.62) + es=0.55 → B−R 只有 +16（紫几乎消失）
+#   base=(0.20,0.12,0.55) + es=0.20 → B−R +62（推荐）
+#   base=(0.14,0.08,0.45) + es=0.15 → B−R +85（主角）
+# 规则：三点光的场景，紫件压**基色**而不是压 strength —— 压 strength 只是变暗，
+# 压基色才保得住紫。
 EMISSION_MAX_WHITE = 2.0     # 纯白自发光（无色相可截，只受亮度感约束）
 
 
