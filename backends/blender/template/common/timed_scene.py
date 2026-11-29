@@ -123,9 +123,14 @@ class TimedScene:
             self.scene.cycles.use_denoising = True
         else:
             r.engine = style.ENGINE_EEVEE
-            self.scene.eevee.taa_render_samples = (style.EEVEE_PREVIEW_SAMPLES
-                                                   if self.VC_QUALITY == "preview"
-                                                   else style.EEVEE_RENDER_SAMPLES)
+            # ⚠ 3D 舞台（stage + 三点光 + 景深）下 EEVEE 的时间几乎全花在
+            #   **阴影求交**，与 TAA 采样数近乎解耦：实测同一帧
+            #   s64 = 4.30s / s16 = **1.29s**（3.3 倍），而 16 vs 64 的画质差
+            #   平均只有 0.29 灰阶、>20 的像素占 0.00% —— 视觉不可辨。
+            #   所以 final 降到 16 档的 32（2.03s/帧），preview 用 8。
+            n = (style.EEVEE_PREVIEW_SAMPLES if self.VC_QUALITY == "preview"
+                 else style.EEVEE_RENDER_SAMPLES)
+            self.scene.eevee.taa_render_samples = n
         # 世界黑底（EEVEE 下纯黑；Cycles 下给一点环境光，否则金属全黑）
         self.scene.world = style.black_world(0.0 if self.VC_ENGINE != "cycles" else 0.35)
         # Blender 5.x 默认 AgX 会降饱和（紫 emission 的 B−R 从 16 掉到 2，

@@ -77,7 +77,10 @@ ENGINE_CYCLES = "CYCLES"         # 路径追踪，分钟/帧，仅终片
 
 # ---- 采样 ----
 # EEVEE：viewport/render 采样分开。render 侧默认 64（质量），预览侧降到 16
-EEVEE_RENDER_SAMPLES = 64
+# ⚠ 3D 舞台下 EEVEE 的时间在阴影求交上，采样数几乎只影响时间不影响画质：
+#   s64 = 4.30s/帧、s32 = 2.03s、s16 = 1.29s；16 vs 64 画质差平均 0.29 灰阶、
+#   >20 灰阶的像素 0.00%（视觉不可辨）。取 32 作为 final 的折中。
+EEVEE_RENDER_SAMPLES = 32
 EEVEE_PREVIEW_SAMPLES = 16
 # CYCLES：CPU 路径追踪。16 采样 + OIDN 降噪是预览级；64 是终片级
 CYCLES_SAMPLES = 64
