@@ -358,67 +358,36 @@ class OB14(TimedScene):
         self.enter(concl, F_CONCL + 8, 22)
         self.breathe(concl, until=F_END, amount=0.014, period=38)
 
-        # 全片唯一一次扫光：结论大字上滚过一道白带（12 帧内完成）
-        # ⚠ 扫光必须等入场**结束**（enter 占 22 帧，6913 才满尺寸）。
-        #   早于入场完成时幽灵是满尺寸、结论大字还在 0.13/0.43 缩放，
-        #   窄带宽出字两倍，读成「字上方另有一行碎杠」（实测 f6896/f6901）。
-        self._sweep(concl, F_CONCL + 34, 12)
+        # 全片唯一一次扫光。⚠ 不要用「复制发光文字当幽灵」的写法：
+        #   那份幽灵是独立几何，压扁后仍在字旁留下自己的笔画切片（压太扁就成
+        #   一条与文字无关的亮杠，实测成片 f6918）；不压扁则是「字旁边滚过一行
+        #   可读小字」（f6903）。真正要的「光扫过字」只能让**字自己的像素**变亮
+        #   —— 用 Generated.Y 做带通遮罩（见 style.sweep_band）。
+        # 白字已经饱和在 255，加亮无效 —— 扫光改为「带内变紫自发光」。
+        # ⚠ 带宽 0.11（≈8px）；**发光强度必须 <1**。强度 ≥1.9 时紫自发光
+        #   (0.72,0.50,1.0)×1.9 三通道全部截到 255，渲出来还是纯白、看不见
+        #   （实测 B−G 只剩 13）。取 0.95 → 屏幕值约 (140,77,255)，是明确的紫带。
+        band = style.sweep_band(concl.data.materials[0],
+                                sweep_strength=0.95, width=0.11,
+                                color=(0.55, 0.30, 1.00, 1.0))
+
+        fs = self.to_scene_frame(F_CONCL + 34)
+        n = 12
+        # 自下而上扫过：-0.12 → 1.12（两端各留一点余量，进出不生硬）
+        for i in range(n + 1):
+            t = i / n
+            band.outputs[0].default_value = -0.12 + 1.24 * t
+            band.outputs[0].keyframe_insert("default_value", frame=fs + i)
+        # 窗口外必须明确关掉：Blender 关键帧在首帧前/末帧后是**常量外插**，
+        # 只打窗口内关键帧会让扫光带在整段里定死在首/末值上（踩过）。
+        band.outputs[0].default_value = -1.0
+        band.outputs[0].keyframe_insert("default_value", frame=1)
+        band.outputs[0].keyframe_insert("default_value", frame=fs - 1)
+        band.outputs[0].keyframe_insert("default_value", frame=fs + n + 1)
+        band.outputs[0].default_value = -1.0
+        band.outputs[0].keyframe_insert("default_value", frame=F_END)
 
         # ---- 运镜（最后调）：后段推近收尾 ----
-
-    def _sweep(self, ob, f0, frames):
-        """结论大字上滚过一道白带（全片唯一的一次扫光）。
-
-        实现：复制一份同尺寸的白色文字，向下平移一个墨迹高度再移回，
-        用 emission 强度做「白闪」。比整块闪烁更像「扫过」。
-        """
-        src = ob.data
-        ghost = self.text(src.body, name=ob.name + "_sweep", loc=(0, 0, 0),
-                          size=src.size, color=style.WHITE,
-                          emission=style.WHITE, emission_strength=0.85,
-                          align_x=src.align_x, align_y=src.align_y)
-        ghost.parent = ob.parent
-        ghost.matrix_parent_inverse.identity()
-        ghost.location = ob.location
-        ghost.rotation_euler = ob.rotation_euler
-        ghost["vc_base_scale"] = (1.0, 1.0, 1.0)
-        fs = self.to_scene_frame(f0)
-        base = tuple(ghost.location)
-        # ⚠ **frame 1 必须先给 scale=0**：Blender 的关键帧在首帧之前是
-        #   **常量外插**（返回第一个关键帧的值）。只从 fs 开始打 1.0 的
-        #   关键帧 → 幽灵从第 1 帧起就以满尺寸挂在结论大字的位置上
-        #   （实测 f6500：前段还没到 S54，「不让任何一步闲着」已经出现）。
-        # ⚠ 幽灵的可见性必须**全程**用 scale 关键帧控制，且**每帧都打**：
-        #   只在首帧打 0、在扫光段打 1，Blender 的常量外插会把 1.0 保持到
-        #   最后一个关键帧之后 —— 实测 f6800：扫光早就结束了，幽灵仍以
-        #   满尺寸挂在画面正中（读成「不让任何一步 止迴着」）。
-        #   做法：首帧 0 → 扫光前 0 → 扫光段每帧 1 → 结束帧 0。
-        # ⚠ 方向必须**向上**。向下平移会把幽灵送进地面：结论大字 py=470 已贴近
-        #   地平线，幽灵下移 0.41 世界单位后地面从透视方向横切过它，只余几道
-        #   笔画碎片（实测 f6900：一行断续亮杠横在结论大字下方，读成乱码）。
-        #   向上 0.30 个单位翻过墨迹高度（74px），全程在地平线之上。
-        # ⚠ 三条实测约束（全部踩过）：
-        #   1) 幽灵必须**压成窄带**（局部 y = 屏幕竖直 → 0.09）。原样复制整段文字
-        #      会渲出「一行完整可读的小字」在结论大字旁滚动（实测 f6903 小字
-        #      「不让任何一步闲着」清晰独立可读），读成重影垃圾而不是扫光。
-        #   2) 行程必须**跨过整块墨迹**：结论大字占 row 431-495，窄带 dy=+0.30
-        #      时已到 row≈410（整段在字上方掠过，实测三帧都没碰字）。
-        #      实测 dy→行号：−0.20→503 / −0.12→492 / 0→468 / +0.12→444 / +0.20→428。
-        #      取 dy ∈ [−0.22, +0.22] 正好从字下缘扫到字上缘。
-        #   3) 幽灵要压在字**前面**（局部 z +0.01），否则与字共面 z-fighting。
-        for i in range(frames + 1):
-            t = i / frames
-            ghost.scale = (1.0, 0.09, 1.0)
-            ghost.location = (base[0], base[1] - 0.18 + 0.36 * t, base[2] + 0.01)
-            ghost.keyframe_insert(data_path="location", frame=fs + i)
-            ghost.keyframe_insert(data_path="scale", frame=fs + i)
-        # 扫光开始前保持 0（frame 1 与 fs-1）
-        self._set_scaled(ghost, 0.0, 1, smooth=False)
-        self._set_scaled(ghost, 0.0, fs - 1, smooth=False)
-        # 扫光结束后归 0
-        self._set_scaled(ghost, 0.0, fs + frames + 1, smooth=False)
-        # 最后清掉 fs..fs+frames 之外的所有 scale 键，只留「可见窗口」
-        self._drop_keys_after(ghost, "scale", fs + frames + 1)
 
 if __name__ == "__main__":
     OB14().render()

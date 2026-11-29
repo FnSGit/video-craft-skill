@@ -254,7 +254,7 @@ class OB12(TimedScene):
         #   → 左端伸到 520，压在机柜上（实测 f5820 标题与机柜重叠）。
         #   改锚 px=900（宽 480 → 660-1140），完全落在右半空区。
         title = self.caption("为什么要分这么多层？", name="title",
-                             px=900, py=124, ink=60, emission=style.WHITE,
+                             px=924, py=124, ink=60, emission=style.WHITE,
                              emission_strength=0.45)
         self.enter(title, F_TITLE - 26, 26)
         self.breathe(title, until=F_END, amount=0.014, period=38)

@@ -43,6 +43,12 @@ BG = BLACK
 EMISSION_MAX_ACCENT = 0.55   # 白底 + 彩光（单面光）
 EMISSION_MAX_TINTED = 0.70   # 彩底 + 彩光（单面光）
 EMISSION_MAX_TINTED_2L = 0.25  # 彩底 + 彩光 + 双面光
+# ⚠ **三点光（key+fill+rim）下还要再降**：实测同一个立方体
+#   base=(0.30,0.22,0.62) + es=0.55 → B−R 只有 +16（紫几乎消失）
+#   base=(0.20,0.12,0.55) + es=0.20 → B−R +62（推荐）
+#   base=(0.14,0.08,0.45) + es=0.15 → B−R +85（主角）
+# 规则：三点光的场景，紫件压**基色**而不是压 strength —— 压 strength 只是变暗，
+# 压基色才保得住紫。
 EMISSION_MAX_WHITE = 2.0     # 纯白自发光（无色相可截，只受亮度感约束）
 
 
@@ -71,7 +77,10 @@ ENGINE_CYCLES = "CYCLES"         # 路径追踪，分钟/帧，仅终片
 
 # ---- 采样 ----
 # EEVEE：viewport/render 采样分开。render 侧默认 64（质量），预览侧降到 16
-EEVEE_RENDER_SAMPLES = 64
+# ⚠ 3D 舞台下 EEVEE 的时间在阴影求交上，采样数几乎只影响时间不影响画质：
+#   s64 = 4.30s/帧、s32 = 2.03s、s16 = 1.29s；16 vs 64 画质差平均 0.29 灰阶、
+#   >20 灰阶的像素 0.00%（视觉不可辨）。取 32 作为 final 的折中。
+EEVEE_RENDER_SAMPLES = 32
 EEVEE_PREVIEW_SAMPLES = 16
 # CYCLES：CPU 路径追踪。16 采样 + OIDN 降噪是预览级；64 是终片级
 CYCLES_SAMPLES = 64
@@ -104,17 +113,8 @@ FONT_SUBTITLE = 0.191   # ≈44px
 # 约定所有场景共用一套「正面机位」，让不同 agent 写的场景拼在一起风格统一。
 # ⚠ 这些值必须与 common/projection.py 的 DEFAULT_CAM_* 一致；改任何一项，
 #   projection 的换算表全部失效，需重跑标定探针。
-# ⚠ V2：机位改成 **28° 俯角**。V1 的 3.66° 等于正交正面投影 —— 侧面投影
-# 面积只有 sin(3.66°)=6.4%，所有结构体在屏上都只剩一张正面卡片，
-# 视觉上就是 PPT。28° 时侧面可见 47%，厚度/堆叠/顶面全部读得出来。
-CAM_PITCH_DEG = 26.0
-CAM_YAW_DEG = 0.0          # ⚠ 必须 0：projection 只解算绕 X 轴的俯仰，带 yaw 会算错
-CAM_DIST = 7.2
-CAM_TARGET_Z = 0.10
-_P = math.radians(CAM_PITCH_DEG) if False else 0.453862
-CAM_LOC = (0.0, -CAM_DIST * 0.4383711, CAM_TARGET_Z + CAM_DIST * 0.8989300)  # sin/cos(26°)
-_PITCH = 1.5707963 - 0.4538620
-CAM_ROT = (_PITCH, 0.0, 0.0)
+CAM_LOC = (0.0, -7.2, 0.9)          # 略高于原点，俯一点
+CAM_ROT = (1.507, 0.0, 0.0)         # radians(86.4°)：看向原点略向下
 CAM_FOCAL = 50.0                    # mm，与 remotion 的透视直觉接近
 
 # ---- 版式：**全部按屏幕像素**（左上原点），不用世界坐标 ----
@@ -209,3 +209,80 @@ def standard_view_transform():
         pass
 
 
+
+
+def sweep_band(mat, base_strength: float = 0.25, sweep_strength: float = 1.6,
+               width: float = 0.06, color=None):
+    """在字面上扫过一道**变色**亮带 —— 返回可打关键帧的 Value 节点。
+
+    为什么不是「变亮」：结论大字是白底受光 + 紫 emission，像素已经**饱和在 255**
+    （实测 p90=255、≥250 占 24.9%），再加 emission 增益恒为 0。扫光必须改变
+    **色相/发光方式**：带内的字整体换成 `color` 的纯自发光（Mix Shader），
+    带外仍是原来的 Principled（白字受光）。白→紫的掠过在灰底上非常明显。
+
+    节点链：
+        Generated.Y ─ SUB(base) ─ ABS ─ LESS_THAN(width) ─→ MixShader.Fac
+        Principled.BSDF ───────────────────────────────→ MixShader.A
+        Emission(color, strength) ─────────────────────→ MixShader.B
+    ⚠ Generated 是物体**原始网格**的归一化包围盒（0..1），与 scale 无关；
+      文字局部 Y 就是屏幕竖直（Y=1 顶、Y=0 底）。
+    ⚠ width 是归一化高度：ink 74px 取 0.06 ≈ 4-5px 带宽；再窄 720p 会闪。
+    ⚠ 关键帧打在**返回的 Value 节点**上；窗口外显式给 -1（Blender 首帧前/
+      末帧后是常量外插，不给就会把亮带钉在整段上）。
+
+    用法：
+        band = style.sweep_band(mat, color=style.PURPLE, sweep_strength=1.2)
+        for i in range(n + 1):
+            band.outputs[0].default_value = -0.12 + 1.24 * i / n
+            band.outputs[0].keyframe_insert("default_value", frame=f0 + i)
+    """
+    nt = mat.node_tree
+    bsdf = _bsdf(mat)
+    out = next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL")
+
+    coord = nt.nodes.new("ShaderNodeTexCoord")
+    coord.location = (-1300, 0)
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    sep.location = (-1120, 0)
+    nt.links.new(coord.outputs["Generated"], sep.inputs[0])
+
+    band = nt.nodes.new("ShaderNodeValue")
+    band.name = "sweep_band"
+    band.label = "sweep_band"
+    band.location = (-1300, -260)
+    band.outputs[0].default_value = -1.0
+
+    sub = nt.nodes.new("ShaderNodeMath")
+    sub.operation = "SUBTRACT"
+    sub.location = (-940, -120)
+    nt.links.new(sep.outputs["Y"], sub.inputs[0])
+    nt.links.new(band.outputs[0], sub.inputs[1])
+
+    ab = nt.nodes.new("ShaderNodeMath")
+    ab.operation = "ABSOLUTE"
+    ab.location = (-780, -120)
+    nt.links.new(sub.outputs[0], ab.inputs[0])
+
+    lt = nt.nodes.new("ShaderNodeMath")
+    lt.operation = "LESS_THAN"
+    lt.location = (-620, -120)
+    lt.inputs[1].default_value = width
+    nt.links.new(ab.outputs[0], lt.inputs[0])
+
+    emis = nt.nodes.new("ShaderNodeEmission")
+    emis.location = (-620, 220)
+    emis.inputs["Color"].default_value = color if color else PURPLE
+    emis.inputs["Strength"].default_value = float(sweep_strength)
+
+    mix = nt.nodes.new("ShaderNodeMixShader")
+    mix.location = (-320, 60)
+    nt.links.new(lt.outputs[0], mix.inputs[0])
+    nt.links.new(bsdf.outputs["BSDF"], mix.inputs[1])
+    nt.links.new(emis.outputs["Emission"], mix.inputs[2])
+
+    # 把输出从 BSDF 改接到 MixShader
+    for l in list(nt.links):
+        if l.to_socket == out.inputs["Surface"]:
+            nt.links.remove(l)
+    nt.links.new(mix.outputs["Shader"], out.inputs["Surface"])
+    return band
