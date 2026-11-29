@@ -29,7 +29,8 @@ done
 # core/ 的中性脚本（tts_build / motion_check / frame_metrics / sheet）
 CORE=${VIDEO_CRAFT_CORE:-$(cd "$HERE/../.." && pwd)/core}
 if [ -d "$CORE" ]; then
-  for s in tts_build.py render_storyboard.py motion_check.py frame_metrics.py sheet.py spot_qc.py; do
+  for s in tts_build.py render_storyboard.py motion_check.py frame_metrics.py \
+           sheet.py spot_qc.py probe_flatness.py; do
     [ -f "$CORE/$s" ] && cp "$CORE/$s" "$DEST/scripts/"
   done
 else

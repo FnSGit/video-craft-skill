@@ -104,8 +104,17 @@ FONT_SUBTITLE = 0.191   # ≈44px
 # 约定所有场景共用一套「正面机位」，让不同 agent 写的场景拼在一起风格统一。
 # ⚠ 这些值必须与 common/projection.py 的 DEFAULT_CAM_* 一致；改任何一项，
 #   projection 的换算表全部失效，需重跑标定探针。
-CAM_LOC = (0.0, -7.2, 0.9)          # 略高于原点，俯一点
-CAM_ROT = (1.507, 0.0, 0.0)         # radians(86.4°)：看向原点略向下
+# ⚠ V2：机位改成 **28° 俯角**。V1 的 3.66° 等于正交正面投影 —— 侧面投影
+# 面积只有 sin(3.66°)=6.4%，所有结构体在屏上都只剩一张正面卡片，
+# 视觉上就是 PPT。28° 时侧面可见 47%，厚度/堆叠/顶面全部读得出来。
+CAM_PITCH_DEG = 26.0
+CAM_YAW_DEG = 0.0          # ⚠ 必须 0：projection 只解算绕 X 轴的俯仰，带 yaw 会算错
+CAM_DIST = 7.2
+CAM_TARGET_Z = 0.10
+_P = math.radians(CAM_PITCH_DEG) if False else 0.453862
+CAM_LOC = (0.0, -CAM_DIST * 0.4383711, CAM_TARGET_Z + CAM_DIST * 0.8989300)  # sin/cos(26°)
+_PITCH = 1.5707963 - 0.4538620
+CAM_ROT = (_PITCH, 0.0, 0.0)
 CAM_FOCAL = 50.0                    # mm，与 remotion 的透视直觉接近
 
 # ---- 版式：**全部按屏幕像素**（左上原点），不用世界坐标 ----

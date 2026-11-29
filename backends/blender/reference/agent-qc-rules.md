@@ -211,6 +211,7 @@ $ frame_metrics.py --frames fin_frames --shots OB01:1-308 --bg flat
 
 | 项 | 判据 | 命令/方法 |
 |---|---|---|
+| **3D 感（硬判据）** | 每镜头 **OBLIQUE ≥ 40%**（正对面投影面积占比 <60%） | `VC_ROOT=<项目> Blender -b --python core/probe_flatness.py -- <场景>` |
 | 版式抽样 | 字幕带外无墨迹（631–**635** / 691–706）、内容 90–630；636/690 留抗锯齿余量 | `STEP=25 spot_qc.py <帧目录> <项目根>` |
 | 节奏（成片） | 最长静止 ≤3s（**这是 blender 的真实阈值，见下表校准结论**） | `motion_check --frames fin_frames --shots ... --no-hold` |
 | 节奏（粗筛） | 最长静止 ≤5s，无 hold 判据 | `motion_check --still-max 5.0 --no-hold` |

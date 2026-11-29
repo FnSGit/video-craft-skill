@@ -33,9 +33,11 @@ import math
 W, H = 1280, 720
 
 # ---- 默认机位（style.CAM_* 必须与之一致；改机位则本模块全部失效，需重新标定）----
-DEFAULT_CAM_LOC = (0.0, -7.2, 0.9)
-DEFAULT_CAM_ROT_X = 1.507      # radians
-DEFAULT_FOCAL_MM = 50.0
+# 俯角 26°、焦距 44mm：既能看见体积（侧面投影 sin26 = 43.8%），
+# 又不会像 40°+ 那样把内容压扁到看不清文字。
+DEFAULT_CAM_LOC = (0.0, -7.2 * 0.4383711, 0.10 + 7.2 * 0.8989300)
+DEFAULT_CAM_ROT_X = 1.5707963 - 0.4538620
+DEFAULT_FOCAL_MM = 44.0
 DEFAULT_SENSOR_WIDTH_MM = 36.0
 
 # ---- 屏幕版式（remotion 规范：字幕带 y637–690；内容不能压上去）----
@@ -57,57 +59,94 @@ CENTER_ROW_PX = 360              # 画面竖直中心
 
 
 class Projection:
-    """默认机位下的针孔投影：世界坐标 ↔ 屏幕像素（左上原点）。"""
+    """针孔投影：世界坐标 ↔ 屏幕像素（左上原点）。
+
+    ⚠ V2 起支持**任意机位**（含偏航 yaw）。数学上只有一处变化：
+    不再假设「相机只绕 X 轴转」，而是直接用 4×4 相机矩阵的逆。
+
+        [to_screen]  world → 相机空间（R⁻¹·(p−c)）→ 除以深度 → 像素
+        [to_world]   屏幕像素 → 相机空间射线 → 与目标平面求交 → 世界
+
+    这样 `camera_34()` 那种「俯 26° + 偏 12°」的机位也能精确排版；
+    V1 的解析式只解算单轴俯仰，带 yaw 会算错（实测 px 落位偏 26 px）。
+    """
 
     def __init__(self, width=W, height=H, cam_loc=DEFAULT_CAM_LOC,
                  cam_rot_x=DEFAULT_CAM_ROT_X, focal_mm=DEFAULT_FOCAL_MM,
-                 sensor_width_mm=DEFAULT_SENSOR_WIDTH_MM):
+                 sensor_width_mm=DEFAULT_SENSOR_WIDTH_MM, rot_y=0.0):
         self.w, self.h = width, height
         self.cam = tuple(cam_loc)
         self.theta = cam_rot_x
+        self.rot_y = rot_y
         self._cos = math.cos(self.theta)
         self._sin = math.sin(self.theta)
+        self._cy = math.cos(rot_y)
+        self._sy = math.sin(rot_y)
+        self._build_basis()
         # 焦距换算到像素：f_px = focal / sensor_width * width
         self.f_px = focal_mm / sensor_width_mm * width
+
+    def _build_basis(self):
+        """相机三轴（世界空间）：right / up / forward。"""
+        c, s = self._cos, self._sin
+        cy, sy = self._cy, self._sy
+        # R = Rz(yaw) @ Rx(theta)；Blender 相机看向**自身 −Z**。
+        # R @ (0,0,-1) = (−sinψ sinθ,  cosψ sinθ, −cosθ)
+        # R @ (0,1, 0) = (−sinψ cosθ,  cosψ cosθ,  sinθ)
+        # R @ (1,0, 0) = ( cosψ,       sinψ,       0   )
+        fwd = (-sy * s, cy * s, -c)
+        up = (-sy * c, cy * c, s)
+        right = (cy, sy, 0.0)
+        self._fwd, self._up, self._right = fwd, up, right
+
+    def _cam_space(self, x, y, z):
+        d = (x - self.cam[0], y - self.cam[1], z - self.cam[2])
+        return (d[0] * self._right[0] + d[1] * self._right[1] + d[2] * self._right[2],
+                d[0] * self._up[0] + d[1] * self._up[1] + d[2] * self._up[2],
+                d[0] * self._fwd[0] + d[1] * self._fwd[1] + d[2] * self._fwd[2])
 
     # ---------- 世界 → 屏幕 ----------
     def to_screen(self, x, y, z):
         """世界坐标 → (col, row) 像素。左上原点。"""
-        dy = y - self.cam[1]
-        dz = z - self.cam[2]
-        # 相机局部坐标（rotX=theta 绕 X 轴）
-        y_cam = dy * self._cos + dz * self._sin
-        depth = dy * self._sin - dz * self._cos
-        if depth <= 1e-6:
-            raise ValueError(f"点在相机之后或过近：depth={depth:.4f}")
-        col = self.w / 2.0 + self.f_px * (x - self.cam[0]) / depth
-        row = self.h / 2.0 - self.f_px * y_cam / depth
-        return col, row
+        xc, yc, dc = self._cam_space(x, y, z)
+        if dc <= 1e-6:
+            raise ValueError(f"点在相机之后或过近：depth={dc:.4f}")
+        return self.w / 2.0 + self.f_px * xc / dc, self.h / 2.0 - self.f_px * yc / dc
 
     # ---------- 屏幕 → 世界 ----------
-    def to_world(self, col, row, depth_y=0.0):
-        """屏幕像素 → 世界坐标，落在 y=depth_y 这个深度平面上。
+    def _ray(self, col, row):
+        """屏幕像素 → 世界空间单位射线方向。"""
+        dx = (col - self.w / 2.0) / self.f_px
+        dy = (self.h / 2.0 - row) / self.f_px
+        return tuple(dx * self._right[i] + dy * self._up[i] + self._fwd[i] for i in range(3))
 
-        解 col/row 两式得到 (x, z)。这是**排版的主力函数**：
-        想让文字出现在画面第 110 行、第 640 列，就 to_world(640, 110)。
+    def to_world(self, col, row, depth_y=0.0):
+        """屏幕像素 → 世界坐标，落在 **y = depth_y 的竖直平面**上（V1 语义）。
+
+        ⚠ V2 起这个语义在斜机位下会把物体放到很远的深度。结构体请改用
+        `TimedScene.solid()` / `ground_point()`（按地面求交）。
         """
-        dy = depth_y - self.cam[1]
-        # 由 row 式反解 z：row = h/2 - f*(dy*cos + dz*sin)/(dy*sin - dz*cos)
-        # 令 k = (h/2 - row)/f = (dy*cos + dz*sin)/(dy*sin - dz*cos)
-        k = (self.h / 2.0 - row) / self.f_px
-        # k*(dy*sin - dz*cos) = dy*cos + dz*sin
-        # k*dy*sin - k*dz*cos = dy*cos + dz*sin
-        # -k*dz*cos - dz*sin = dy*cos - k*dy*sin
-        # dz*(-k*cos - sin) = dy*(cos - k*sin)
-        dz = dy * (self._cos - k * self._sin) / (-k * self._cos - self._sin)
-        z = dz + self.cam[2]
-        depth = dy * self._sin - dz * self._cos
-        if depth <= 1e-6:
-            raise ValueError(
-                f"该屏幕行 {row} 在 y={depth_y} 深度平面上不可达（depth={depth:.4f}）"
-                f"——换一个 depth_y 或换行号")
-        x = (col - self.w / 2.0) * depth / self.f_px + self.cam[0]
-        return x, depth_y, z
+        v = self._ray(col, row)
+        if abs(v[1]) < 1e-9:
+            raise ValueError("射线与世界 y 平行，无法落在 y 平面")
+        t = (depth_y - self.cam[1]) / v[1]
+        if t <= 0:
+            raise ValueError(f"该像素在 y={depth_y} 平面上位于相机之后")
+        return self.cam[0] + t * v[0], depth_y, self.cam[2] + t * v[2]
+
+    def ground_point(self, col, row, plane_z=0.0):
+        """屏幕像素 → 世界坐标，落在 **z = plane_z 的水平面（地面）**上。
+
+        3D 布局的主力函数：分镜给的 px/py 本来就能当「桌面上的落点」用。
+        """
+        v = self._ray(col, row)
+        if abs(v[2]) < 1e-9:
+            raise ValueError("射线与地面平行")
+        t = (plane_z - self.cam[2]) / v[2]
+        if t <= 0:
+            raise ValueError(f"该像素 {col},{row} 的地面交点在相机之后"
+                             f"（地面在画面上沿之外？plane_z={plane_z}）")
+        return self.cam[0] + t * v[0], self.cam[1] + t * v[1], plane_z
 
     def pix(self, col, row, depth_y=0.0):
         """简写：to_world(col, row, depth_y)。"""

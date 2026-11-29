@@ -307,20 +307,45 @@ class TimedScene:
                     f"caption({body!r}) 墨迹 {top:.0f}-{bottom:.0f} 行越界 "
                     f"{band[0]}-{band[1]}（py={py}, ink={ink}）"
                     f"—— py 应在 {band[0] + ink / 2:.0f}..{band[1] - ink / 2:.0f} 之间")
-        size = p.ink_height(ink, depth_y=depth_y)
+        # 字号由「相机眼前 depth_local 处的 ppu」决定（见下方广告牌换算）
         # ⚠ em 框中心 ≠ 墨迹中心：align_y="CENTER" 对齐的是 **em 框**，
         #   而 CJK 字形的墨迹在 em 框里偏上，导致墨迹中心比 em 中心高。
         #   实测（默认机位）：请求 py=145/ink=96，不补偿时墨迹落 83–187，
         #   中心 135 行 —— 比目标高 10px。所以要把对象**往下**挪：
         #   多字 CJK 的偏移动量稳定在 ≈ +22×size px（row 增大 = 向下）。
         #   「Hg」等有下伸部的拉丁字母反号（+15.7/size），混排以 CJK 为准。
-        row_offset = +22.0 * size
-        x, y, z = p.to_world(px, py + row_offset, depth_y)
-        ob = self.text(body, name=name, loc=(x, y, z), size=size,
+        # em 偏移：V1 的 `22 × size_world` 在默认机位等价于 **0.0953 × ink 像素**。
+        # 写成墨迹高度比例后，与机位/深度无关（挂相机后 ppu 变了也不漂）。
+        row_offset = 0.0953 * ink
+        # ⚠ V2：文字是**挂在相机上的广告牌**，像素位置与字号语义完全不变。
+        #   理由：斜机位（俯 20°+ 偏航 24°）下，世界空间的文字要么被压成梯形，
+        #   要么和结构体混在同一深度层、失去前后关系。挂相机后：
+        #     · px/py 仍精确到屏幕像素（沿用全部分镜契约）
+        #     · 文字永远正对观众、永不被斜视压扁
+        #     · 结构体可以真正倾斜摆放（3D 结构与平面可读文字互不干扰）
+        #   ⚠ 深度取**景深焦平面**：写死「眼前 1 单位」在 f/1.8 的 3D 镜头里
+        #     会被散景糊到不可读（实测字幕离焦 4.6 单位、散景半径 >8px）。
+        cam = self.scene.camera
+        depth_local = (cam.data.dof.focus_distance if cam.data.dof.use_dof else 1.0)
+        # ⚠ 广告牌离场景面光很远（相机跟前 1~7 单位），**必须自发光**才能读。
+        #   实测：白字不发光时在被质心照不到的近景里直接黑掉（minimal-cube 的
+        #   标题「一个立方体」整个消失，只因它没显式给 emission）。
+        #   调用方显式给了 emission 就不动；没给就按自身颜色微亮自发光。
+        if emission is None:
+            emission = color
+            emission_strength = max(emission_strength, 0.35)
+        ppu = p.f_px / depth_local
+        lx = (px - p.w / 2.0) * depth_local / p.f_px
+        ly = (p.h / 2.0 - (py + row_offset)) * depth_local / p.f_px
+        ob = self.text(body, name=name, loc=(0.0, 0.0, 0.0),
+                       size=ink / (projection.INK_RATIO_CJK * ppu),
                        color=color, emission=emission,
                        emission_strength=emission_strength,
                        align_x=align_x, align_y=align_y)
-        ob.rotation_euler = (math.radians(90), 0.0, 0.0)
+        ob.location = (lx, ly, -depth_local)
+        ob.rotation_euler = (0.0, 0.0, 0.0)
+        ob.parent = cam
+        ob.matrix_parent_inverse.identity()
         ob["vc_ink_px"] = ink
         return ob
 
@@ -343,6 +368,126 @@ class TimedScene:
         #   后续所有入场/呼吸都退化成 0（实测踩到）。
         ob["vc_base_scale"] = tuple(ob.scale)
         return ob
+
+    def stage(self, size=14.0, y0=0.0, color=(0.09, 0.09, 0.11, 1.0),
+              roughness=0.62, name="ground"):
+        """铺一块地面：所有 solid() 都立在上面，负责接地阴影。"""
+        ob = self.cube(name, loc=(0.0, y0, 0.0), size=1.0, color=color,
+                       roughness=roughness)
+        ob.scale = (size, size, 0.06)
+        ob.location = (0.0, y0, -0.03)
+        ob["vc_base_scale"] = tuple(ob.scale)
+        ob["vc_is_ground"] = True
+        return ob
+
+    def solid(self, name, px=640, py=360, w_px=400, h_px=200,
+              thickness=0.5, color=style.WHITE, emission=None,
+              emission_strength=0.0, metallic=0.0, roughness=0.45,
+              on_ground=True, lift=0.0, bevel=0.02, fallback_depth_y=None):
+        """立在地面上的实心块：屏上占地 w×h 像素，厚度是**世界单位**。
+
+        px/py 决定它在画面里的落点（沿用现有分镜的像素坐标），
+        thickness 决定纵深（0.5 = 真实可读的厚度，不是 plate 的 0.02 亚像素）。
+
+        ⚠ `py` 在地面上换算成「离相机多远」，不是「屏上多高」——同一屏幕行
+          在地面上对应唯一的世界 y。px 同理换算成世界 x。这就是把 2D 版面
+          重新解释成 3D 桌面布局的映射。
+        """
+        p = self.proj()
+        # ⚠ 必须用 ground_point（与 z=0 地面求交），不能用 to_world(..., 0.0)
+        #   —— 后者与「世界 y=0 竖直平面」求交，斜机位下会把物体甩到很远处。
+        gx, gy, _ = p.ground_point(px, py, 0.0)
+        # 屏上 w_px 在**该深度**对应多少世界单位（该点离相机的实际距离）
+        depth = math.hypot(gx - p.cam[0], gy - p.cam[1], 0.0 - p.cam[2])
+        ppu = p.f_px / depth
+        sx, sy = w_px / ppu, h_px / ppu
+        z0 = lift + thickness / 2.0
+        if not on_ground:
+            z0 = lift
+        ob = self.cube(name, loc=(gx, gy, z0), size=1.0, color=color,
+                       emission=emission, emission_strength=emission_strength,
+                       metallic=metallic, roughness=roughness)
+        # 厚度沿 z（世界竖直），平面展开沿 x/y
+        ob.scale = (sx, sy, thickness)
+        if bevel > 0:
+            bpy.ops.object.modifier_add(type="BEVEL")
+            ob.modifiers[-1].width = min(bevel, min(sx, sy, thickness) * 0.2)
+            ob.modifiers[-1].segments = 2
+            bpy.ops.object.shade_smooth()
+        ob["vc_base_scale"] = tuple(ob.scale)
+        ob["vc_solid"] = True
+        return ob
+
+    def rig(self, name="rig", px=640, py=352, yaw_deg=0.0, plane_z=0.0):
+        """建一个**可整体搬动的装配体**：返回的 Empty 是父节点。
+
+        为什么需要它（这是 V2 的核心结构性改动）：
+        `plate(px, py)` 是**逐物体独立**按屏幕像素定位。一旦机位倾斜，
+        同一组应该「围成一圈」的物体各自按自己的像素点求深度 → 深度不同
+        → 在画面里四散（实测 OB02 的 54 根引脚围成一圈悬空、彼此脱开）。
+
+        正确做法：物体先在**局部世界坐标**里组装好（相对基板边缘摆放），
+        再整体挂到一个 Empty 上、把 Empty 搬到地面上的一点。
+        这样屏幕像素只决定「这个整体出现在画面哪里」，组件之间的相对关系
+        由真实几何决定 —— 斜机位下也不会散。
+        """
+        empty = bpy.data.objects.new(name, None)
+        empty.empty_display_type = "PLAIN_AXES"
+        empty.empty_display_size = 0.2
+        self.scene.collection.objects.link(empty)
+        gx, gy, gz = self.proj().ground_point(px, py, plane_z)
+        empty.location = (gx, gy, gz)
+        empty.rotation_euler = (0.0, 0.0, math.radians(yaw_deg))
+        return empty
+
+    def attach(self, empty, *obs):
+        """把物体挂到 rig 上（保持当前局部坐标），之后移动 rig 它们一起走。"""
+        for ob in obs:
+            if ob.parent is None:
+                ob.parent = empty
+                ob.matrix_parent_inverse.identity()
+        return empty
+
+    def camera_34(self, pitch_deg=26.0, yaw_deg=10.0, dist=8.4, target=(0.0, 0.0, 0.45),
+                  focal=44.0, dof_fstop=2.4):
+        """3/4 机位：俯 pitch + 偏 yaw，自动对准 target，开景深。
+
+        与 V1 的 default 机位（俯 3.66°、无 yaw）相对：这是「看得见体积」的
+        最低要求（侧面投影率 sin(pitch)，26° = 45%）。
+        """
+        import math
+        from mathutils import Vector
+        cam = self.scene.camera
+        th, yw = math.radians(pitch_deg), math.radians(yaw_deg)
+        cam.location = (-dist * math.sin(yw) * math.cos(th),
+                        -dist * math.cos(yw) * math.cos(th),
+                        target[2] + dist * math.sin(th))
+        cam.rotation_euler = (Vector(target) - Vector(cam.location)).to_track_quat("-Z", "Y").to_euler()
+        self._cam34 = (pitch_deg, yaw_deg, dist, tuple(target))
+        cam.data.lens = focal
+        if dof_fstop:
+            cam.data.dof.use_dof = True
+            cam.data.dof.focus_distance = (Vector(target) - Vector(cam.location)).length
+            cam.data.dof.aperture_fstop = dof_fstop
+        return cam
+
+    def rgb_lights(self, key=1400, fill=260, rim=520):
+        """三点光：主光 / 补光 / 轮廓光。单个面内要出现明暗梯度，靠的是侧光。"""
+        import math
+        from mathutils import Vector
+        self.make_area_light(loc=(4.5, -4.2, 5.6), energy=key, size=4.0)
+        for nm, loc, target, energy, size in (
+                ("fill", (-5.0, -2.4, 2.4), (0.0, 0.0, 0.4), fill, 4.0),
+                ("rim", (-2.2, 4.8, 3.4), (0.0, 0.0, 0.6), rim, 3.0)):
+            d = bpy.data.lights.new(nm, type="AREA")
+            d.energy, d.size = energy, size
+            o = bpy.data.objects.new(nm, d)
+            self.scene.collection.objects.link(o)
+            o.location = loc
+            o.rotation_euler = (Vector(target) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
+        # 主光的朝向也对准主体，保证面内有渐变
+        main = next(o for o in bpy.data.objects if o.type == "LIGHT")
+        main.rotation_euler = (Vector((0.0, 0.0, 0.4)) - Vector(main.location)).to_track_quat("-Z", "Y").to_euler()
 
     def ball(self, name="ball", px=640, py=360, r_px=20.0,
              color=style.WHITE, emission=None, emission_strength=0.0,
@@ -643,7 +788,10 @@ class TimedScene:
         f_px = self.proj().f_px
         # 相机局部空间：眼前 SUBTITLE_DEPTH_LOCAL 个单位的平面
         # col = w/2 + f_px*x/depth, row = h/2 - f_px*y/depth
-        depth = 1.0
+        # ⚠ 字幕必须落在**景深焦平面**上。写死「眼前 1 单位」在 f/1.8 的 3D 镜头里
+        #   会被散景糊到不可读（实测字幕离焦 4.6 单位、散景半径 > 8px）。
+        #   用 focus_distance 当字幕平面，字幕与主体同样清晰。
+        depth = (cam.data.dof.focus_distance if cam.data.dof.use_dof else 1.0)
         # ⚠ em 框中心 = 屏幕行 663 就是**对的那一行**，不要再 +4 补偿。
         #   实测（挂相机、size 由 INK_SUBTITLE 反算）：
         #     em_row 663 → CJK 637-681、含拉丁 644-688（全在 637-690 带内）
