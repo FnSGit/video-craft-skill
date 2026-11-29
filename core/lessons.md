@@ -746,3 +746,34 @@ ob.matrix_parent_inverse.identity()
 
 反例（别用）：给板加位移呼吸（±6/±10/±14 px）实测只有 0.03–0.11 ——
 平移整块板不改变它内部的灰度分布，缩图后几乎看不出。
+
+## Blender 里能「真的打开预览」，但有四个 headless 存不下来的点
+
+需求场景：让用户在 Blender GUI 里看样片（不是只看 mp4）。
+
+**做法**：一镜头一个 `bpy.data.scenes`，VSE（`strips.new_scene`）按绝对帧号
+串成整片。脚本：`scripts/preview_blend.sh` →
+`preview_blend_build.py` → `_preview_export_one.py`。
+
+四个实测陷阱（全部已验证，别再试）：
+
+| 陷阱 | 症状 | 结论 |
+|---|---|---|
+| 同进程建多个镜头 | 只有最后一个有物体，其余 `scene.objects` 空、`camera is None`，VSE 报「没有摄像机」 | `setup()` 的 `clear_scene()` 是 `bpy.data.objects.remove()`，**跨场景删**。必须一场景一进程导出（`_preview_export_one.py`） |
+| background 里把 VIEW_3D 改成 SEQUENCE_EDITOR | 重开是 zoom=0、CHANNELS 宽 1px 的黑网格，条带全看不见 | `SpaceSequenceEditor` 的 View2D 只在 GUI 会话初始化。headless 写不对 |
+| background 里设视口 `shading.type="RENDERED"` 再存 | 重开是 SOLID | 视口着色状态不随 headless 存盘持久化 |
+| Text + `use_module=True` 想自动设视口 | 打开弹「出于安全原因，禁止自动执行此文件中的 Python 脚本」 | Blender 5.x 默认禁自动执行，不能靠这个 |
+
+**能保证的底线**：打开 .blend 就落在主镜头的**相机视角**（`region_3d
+.view_perspective="CAMERA"` 这个存得住），空格键播当前镜头。要看成片级着色
+让用户按一次 `Z → Rendered`；要看整片剪辑台，场景下拉切到 `VIDEO_EDIT`。
+
+**字幕必须同时打 `hide_viewport` 关键帧**：`hide_render` 只管最终渲染，
+视口认 `hide_viewport`。只打前者时，打开 .blend 会看到**全片所有字幕块
+叠在同一画面上**（OB03 视口十几块糊成一片），而**渲染图完全正确** ——
+这是纯视口假象，但用户第一眼就会以为片子坏了。
+
+**验证口径**：预览工程逐镜头渲中间帧，与成片同帧比：14 个镜头平均差
+0.27–1.33（灰阶 0–255），差异集中在字幕带（h264 量化 + AA），字幕带外
+>25 的差异仅 63 像素（0.007%）。说明「一镜头一 scene + scene strip」
+没有引入时间偏移。

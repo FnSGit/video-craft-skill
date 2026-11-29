@@ -696,8 +696,14 @@ class TimedScene:
                 o.rotation_euler = (0.0, 0.0, 0.0)
                 o.parent = cam
                 o.matrix_parent_inverse.identity()
+                # hide_render 只管最终渲染，视口（Blender GUI / OpenGL 预演）
+                # 认的是 hide_viewport —— 只打 hide_render 时，打开 .blend
+                # 会看到**全片所有字幕块同时叠在画面上**（实测 OB03 视口
+                # 十几块字幕糊成一片）。两个都要打。
                 o.hide_render = True
+                o.hide_viewport = True
                 o.keyframe_insert(data_path="hide_render", frame=1)
+                o.keyframe_insert(data_path="hide_viewport", frame=1)
             made[key] = (ob, shadow)
 
         # 每块在自己的帧区间打开/关闭，f0/f1 夹进场景边界（缺陷 3）
@@ -707,9 +713,13 @@ class TimedScene:
             f1 = min(max(sb.end, sb.frame), b) - self.frame_offset
             for o in pair:
                 o.hide_render = False
+                o.hide_viewport = False
                 o.keyframe_insert(data_path="hide_render", frame=f0)
+                o.keyframe_insert(data_path="hide_viewport", frame=f0)
                 o.hide_render = True
+                o.hide_viewport = True
                 o.keyframe_insert(data_path="hide_render", frame=f1 + 1)
+                o.keyframe_insert(data_path="hide_viewport", frame=f1 + 1)
         self._sub_objs = made
 
     # ---------- 输出 ----------

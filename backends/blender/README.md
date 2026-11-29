@@ -200,7 +200,8 @@ backends/blender/
 │   ├── env.sh                  # BLENDER_BIN 查找
 │   ├── new_project.sh          # 建项目骨架
 │   ├── render.sh               # --engine eevee|cycles → mp4 + fin_frames/
-│   ├── preview.sh              # 前 N 秒（强制 EEVEE + 640×360）
+│   ├── preview.sh              # 前 N 秒（强制 EEVEE + 640×360，出 mp4）
+│   ├── preview_blend.sh        # 生成可交互 .blend（14 镜头 scene + VSE 剪辑台）
 │   ├── still.sh                # 单帧 PNG（视觉检查用）
 │   ├── test_render.sh          # 低画质快渲单个场景
 │   └── gen_frame_offsets.py    # 分镜表 → .frame_offsets.json（多场景字幕对齐）
@@ -384,8 +385,12 @@ scripts/test_render.sh OB01
 # 出静帧（视觉检查闭环第一环）
 scripts/still.sh OB01 150 stills/f_0150.png
 
-# 前 N 秒样片（确认点 4，强制 EEVEE + 640×360）
+# 前 N 秒样片（确认点 4，强制 EEVEE + 640×360，出 mp4）
 scripts/preview.sh 30
+
+# 可交互预览工程（.blend，14 镜头各一个 scene + VSE 剪辑台按绝对帧号串联）
+bash scripts/preview_blend.sh          # 产出 renders/<slug>_preview.blend
+open -a /Applications/Blender.app renders/<slug>_preview.blend
 
 # 整片渲染（默认 EEVEE）
 VC_ENGINE=eevee VER=v1 scripts/render.sh
