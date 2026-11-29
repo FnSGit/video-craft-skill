@@ -30,7 +30,7 @@ from common.timed_scene import TimedScene  # noqa: E402
 from common import style  # noqa: E402
 
 PCB  = (0.045, 0.130, 0.065, 1.0)      # 深绿基板
-SIL  = (0.44, 0.36, 0.90, 1.0)         # 紫硅
+SIL  = (0.20, 0.12, 0.55, 1.0)         # 紫硅
 LID  = (0.42, 0.44, 0.48, 1.0)         # 冷灰金属
 GOLD = (0.86, 0.70, 0.34, 1.0)         # 镀金引脚
 
@@ -109,9 +109,11 @@ class OB02(TimedScene):
         pkg = self.box("package", (0, 0, B_T / 2), (2.6, 2.6, B_T),
                        PCB, roughness=0.45, bevel=0.02)
         # ② 盖下的硅，叠在基板顶面
+        # 紫硅：三点光下标定值（base 0.20/0.12/0.55 + es 0.20 → B−R +62）
+        # V1 的 es=0.45 在三点光下只有 +16；这里 0.20 才保得住紫
         die = self.box("die", (0, 0, B_T + D_T / 2 + 0.005), (1.05, 1.05, D_T),
-                       SIL, metallic=0.35, roughness=0.18, bevel=0.006,
-                       emission=style.PURPLE, es=0.45)
+                       SIL, metallic=0.25, roughness=0.18, bevel=0.006,
+                       emission=style.PURPLE, es=0.20)
         # ③ 金属盖，叠在硅上方
         lid = self.box("lid", (0, 0, B_T + D_T + L_T / 2 + 0.02), (1.86, 1.86, L_T),
                        LID, metallic=0.92, roughness=0.22, bevel=0.018)

@@ -25,7 +25,7 @@ import bpy  # noqa: E402
 from common.timed_scene import TimedScene  # noqa: E402
 from common import style  # noqa: E402
 
-PURPLE_BODY = (0.30, 0.22, 0.72, 1.0)
+PURPLE_BODY = (0.20, 0.12, 0.55, 1.0)
 PAPER = (0.42, 0.43, 0.46, 1.0)
 CELL = (0.24, 0.25, 0.28, 1.0)
 ARROW = (0.70, 0.72, 0.76, 1.0)
@@ -100,14 +100,17 @@ class OB01(TimedScene):
         base = self.box("chip_base", (0, 0, bt / 2), (bw, bh, bt),
                         PCB, roughness=0.45, bevel=0.02, parent=chip_rig)
         dw, dt = 70 / C, 0.055
+        # 紫硅：三点光下标定值 base(0.20,0.12,0.55)+es0.20 → B−R 中位 +62
+        # （V1 的 0.55 在三点光下只有 +16，观众看到的是发白的紫）
         die = self.box("chip_die", (0, 0, bt + dt / 2), (dw, dw, dt),
-                      PURPLE_BODY, metallic=0.35, roughness=0.2,
-                      emission=style.PURPLE, es=0.55, bevel=0.006,
+                      PURPLE_BODY, metallic=0.25, roughness=0.18,
+                      emission=style.PURPLE, es=0.20, bevel=0.008,
                       parent=chip_rig)
-        lw, lt = 115 / C, 0.10
-        lid = self.box("chip_lid", (0, 0, bt + dt + lt / 2 + 0.012), (lw, lw, lt),
-                      CHIP_METAL, metallic=0.9, roughness=0.2, bevel=0.014,
-                      parent=chip_rig)
+        # ⚠ 不要加金属盖：盖（115px）会把紫硅（70px）完全遮住，画面上紫是 0 像素
+        #   （实测 B−R 探针找不到任何紫件）。本镜头的语义是「芯片正在算」，
+        #   紫硅自己就是顶面 —— 有厚度、有倒角、有边缘高光，就够读成实物了。
+        #   金属盖留给 OB02（那一镜要演「打开盖子看下面」）。
+        lid = None
 
         # ================= 箭头（挤出实体，指向芯片） =================
         arrow_rig, A = self.rig_at("arrow_rig", 690, 360)
@@ -133,8 +136,7 @@ class OB01(TimedScene):
 
         self.enter(page, f1 - 12, 24)
         self.enter(base, f1 - 4, 24)
-        self.enter(die, f1 + 2, 22)
-        self.enter(lid, f1 + 8, 22)
+        self.enter(die, f1 + 6, 22)
 
         # 栅格逐行点亮（每行间隔 10 帧）
         for c, row, col in cells:
@@ -153,8 +155,7 @@ class OB01(TimedScene):
 
         # f339 芯片脉冲（彩底紫光上限 0.70，用金属盖参与脉冲读数才明显）
         f4p = f4 + 65
-        self.emis(lid, [(f4p, 0.0), (f4p + 15, 0.45), (f4p + 30, 0.0)])
-        self.emis(die, [(f4p, 0.55), (f4p + 15, 0.70), (f4p + 30, 0.55)])
+        self.emis(die, [(f4p, 0.20), (f4p + 15, 0.34), (f4p + 30, 0.20)])
 
         lab = self.caption("1 GB 电子表格", name="lab_page", px=420, py=268,
                            ink=style.INK_SMALL, emission=style.WHITE,
