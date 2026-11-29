@@ -359,7 +359,10 @@ class OB14(TimedScene):
         self.breathe(concl, until=F_END, amount=0.014, period=38)
 
         # 全片唯一一次扫光：结论大字上滚过一道白带（12 帧内完成）
-        self._sweep(concl, F_CONCL + 8, 12)
+        # ⚠ 扫光必须等入场**结束**（enter 占 22 帧，6913 才满尺寸）。
+        #   早于入场完成时幽灵是满尺寸、结论大字还在 0.13/0.43 缩放，
+        #   窄带宽出字两倍，读成「字上方另有一行碎杠」（实测 f6896/f6901）。
+        self._sweep(concl, F_CONCL + 34, 12)
 
         # ---- 运镜（最后调）：后段推近收尾 ----
 
@@ -372,7 +375,7 @@ class OB14(TimedScene):
         src = ob.data
         ghost = self.text(src.body, name=ob.name + "_sweep", loc=(0, 0, 0),
                           size=src.size, color=style.WHITE,
-                          emission=style.WHITE, emission_strength=1.2,
+                          emission=style.WHITE, emission_strength=0.85,
                           align_x=src.align_x, align_y=src.align_y)
         ghost.parent = ob.parent
         ghost.matrix_parent_inverse.identity()
@@ -390,9 +393,23 @@ class OB14(TimedScene):
         #   最后一个关键帧之后 —— 实测 f6800：扫光早就结束了，幽灵仍以
         #   满尺寸挂在画面正中（读成「不让任何一步 止迴着」）。
         #   做法：首帧 0 → 扫光前 0 → 扫光段每帧 1 → 结束帧 0。
+        # ⚠ 方向必须**向上**。向下平移会把幽灵送进地面：结论大字 py=470 已贴近
+        #   地平线，幽灵下移 0.41 世界单位后地面从透视方向横切过它，只余几道
+        #   笔画碎片（实测 f6900：一行断续亮杠横在结论大字下方，读成乱码）。
+        #   向上 0.30 个单位翻过墨迹高度（74px），全程在地平线之上。
+        # ⚠ 三条实测约束（全部踩过）：
+        #   1) 幽灵必须**压成窄带**（局部 y = 屏幕竖直 → 0.09）。原样复制整段文字
+        #      会渲出「一行完整可读的小字」在结论大字旁滚动（实测 f6903 小字
+        #      「不让任何一步闲着」清晰独立可读），读成重影垃圾而不是扫光。
+        #   2) 行程必须**跨过整块墨迹**：结论大字占 row 431-495，窄带 dy=+0.30
+        #      时已到 row≈410（整段在字上方掠过，实测三帧都没碰字）。
+        #      实测 dy→行号：−0.20→503 / −0.12→492 / 0→468 / +0.12→444 / +0.20→428。
+        #      取 dy ∈ [−0.22, +0.22] 正好从字下缘扫到字上缘。
+        #   3) 幽灵要压在字**前面**（局部 z +0.01），否则与字共面 z-fighting。
         for i in range(frames + 1):
             t = i / frames
-            ghost.location = (base[0], base[1] - 0.55 * t, base[2])
+            ghost.scale = (1.0, 0.09, 1.0)
+            ghost.location = (base[0], base[1] - 0.18 + 0.36 * t, base[2] + 0.01)
             ghost.keyframe_insert(data_path="location", frame=fs + i)
             ghost.keyframe_insert(data_path="scale", frame=fs + i)
         # 扫光开始前保持 0（frame 1 与 fs-1）

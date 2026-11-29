@@ -250,8 +250,11 @@ class OB12(TimedScene):
         # ================= 文字 =================
         # ⚠ 标题 py=196：机柜阵列顶在 row≈40，占了 col 210-590；
         #   py=150 时标题墨迹（115-185）横穿机柜、读不清（实测 f5860）。
+        # ⚠ 机柜阵列占 col 210-590 / row 122-272，标题原来锚 px=760 但宽 480px
+        #   → 左端伸到 520，压在机柜上（实测 f5820 标题与机柜重叠）。
+        #   改锚 px=900（宽 480 → 660-1140），完全落在右半空区。
         title = self.caption("为什么要分这么多层？", name="title",
-                             px=760, py=196, ink=66, emission=style.WHITE,
+                             px=900, py=124, ink=60, emission=style.WHITE,
                              emission_strength=0.45)
         self.enter(title, F_TITLE - 26, 26)
         self.breathe(title, until=F_END, amount=0.014, period=38)
