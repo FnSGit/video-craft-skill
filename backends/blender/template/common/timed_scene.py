@@ -24,6 +24,7 @@ Blender 原生是「帧号 + 关键帧」，本身就能精确到帧，但**缺�
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 
@@ -250,6 +251,35 @@ class TimedScene:
     #   所以凡是要给观众看的文字都必须立起：rotation_euler=(π/2, 0, 0)。
     #   下面这些方法把「立起 + 按屏幕像素定位 + 按墨迹像素定字号」一次做完。
 
+    def _billboard_depth(self, cam, row=360, min_z=0.25):
+        """广告牌（文字）离相机的距离 —— **按目标屏幕行**算，保证不穿地板。
+
+        数学：广告牌在相机空间是 `(0, depth·k, −depth)`，k = (H/2 − row)/f_px，
+        世界纵向 = cam_z + depth·(fwd_z + up_z·k)。
+        要求它 ≥ min_z（在地面之上），解出 depth 的上限：
+
+            depth ≤ (cam_z − min_z) / −(fwd_z + up_z·k)
+
+        行号越靠下（row 越大）→ k 为负 → 分母变小 → 上限变小。
+        这正是「字幕会穿地」的根因：3/4 机位下方视线先撞地板，
+        字幕若按焦平面深度摆放，就落到地面以下被地板遮住。
+
+        同时不超过焦平面（否则被散景糊掉）。无景深时退回 1.0，与 V1 一致。
+        """
+        if not cam.data.dof.use_dof:
+            return 1.0
+        from mathutils import Vector as _V
+        from . import projection
+        m = cam.matrix_world.to_3x3()
+        fwd_z = (m @ _V((0.0, 0.0, -1.0))).z
+        up_z = (m @ _V((0.0, 1.0, 0.0))).z
+        f_px = self.proj().f_px
+        k = (projection.H / 2.0 - row) / f_px
+        denom = -(fwd_z + up_z * k)
+        limit = 1e9 if denom <= 1e-6 else max(1.0, (cam.location.z - min_z) / denom)
+        return min(cam.data.dof.focus_distance, limit)
+
+
     def proj(self):
         """**按当前场景真实相机**构造投影换算器（common/projection.py）。
 
@@ -277,6 +307,9 @@ class TimedScene:
             cam_rot_x=cam.rotation_euler.x,
             focal_mm=cam.data.lens,
             sensor_width_mm=cam.data.sensor_width,
+            # ⚠ 必须传偏航：3/4 机位的 Y 欧拉角不为 0，漏传会让所有像素换算
+            #   差一个偏航角（实测 OB01 字幕算出来 row 678、实际渲染 row 1396）。
+            rot_y=cam.rotation_euler.z,
         )
 
     def caption(self, body, name="caption", px=640, py=360, ink=None,
@@ -326,7 +359,7 @@ class TimedScene:
         #   ⚠ 深度取**景深焦平面**：写死「眼前 1 单位」在 f/1.8 的 3D 镜头里
         #     会被散景糊到不可读（实测字幕离焦 4.6 单位、散景半径 >8px）。
         cam = self.scene.camera
-        depth_local = (cam.data.dof.focus_distance if cam.data.dof.use_dof else 1.0)
+        depth_local = self._billboard_depth(cam, row=py + row_offset)
         # ⚠ 广告牌离场景面光很远（相机跟前 1~7 单位），**必须自发光**才能读。
         #   实测：白字不发光时在被质心照不到的近景里直接黑掉（minimal-cube 的
         #   标题「一个立方体」整个消失，只因它没显式给 emission）。
@@ -440,6 +473,24 @@ class TimedScene:
         empty.rotation_euler = (0.0, 0.0, math.radians(yaw_deg))
         return empty
 
+    def rig_at(self, name, px, py, yaw_deg=0.0, plane_z=0.0):
+        """按屏幕像素落 rig，并返回 `(rig, ppu)` —— ppu 是该落点深度的像素/单位。
+
+        用法（**V2 唯一推荐的布局方式**）：
+
+            rig, ppu = self.rig_at("page", 430, 460)
+            page = self.box("page", (0, 0, 0.03), (420/ppu, 300/ppu, 0.06), PAPER)
+            self.attach(rig, page)
+
+        含义：`px/py` 决定这个整体**出现在画面哪里**，尺寸按「屏幕上多少像素」
+        给（除以该深度的 ppu），组件之间用局部世界坐标相对摆放。
+        这样斜机位下屏幕尺寸与落点都精确，而组件不会各自被甩到不同深度。
+        """
+        rig = self.rig(name, px=px, py=py, yaw_deg=yaw_deg, plane_z=plane_z)
+        p = self.proj()
+        depth = math.dist(rig.location, p.cam)
+        return rig, p.f_px / depth
+
     def attach(self, empty, *obs):
         """把物体挂到 rig 上（保持当前局部坐标），之后移动 rig 它们一起走。"""
         for ob in obs:
@@ -470,6 +521,35 @@ class TimedScene:
             cam.data.dof.focus_distance = (Vector(target) - Vector(cam.location)).length
             cam.data.dof.aperture_fstop = dof_fstop
         return cam
+
+    def cam_push(self, f_a, f_b, start_scale=1.0, end_scale=1.16, ease=True):
+        """推近/拉远（沿视线方向移动相机），**同时**给景深焦平面打关键帧。
+
+        为什么不用改焦距：改 lens 会改 f_px，所有按屏幕像素排版的文字
+        跟着变大小；沿视线移动则 f_px 不变，只有景深需要跟着改。
+        ⚠ 引擎是长方体：相机移动后 `focus_distance` 也得按同一倍率变，
+          否则主体出焦（实测推近 1.16× 后主体模糊半径 6px）。
+        """
+        from mathutils import Vector
+        cam = self.scene.camera
+        base_loc = tuple(cam.location)
+        base_focus = (cam.data.dof.focus_distance if cam.data.dof.use_dof
+                      else (Vector(base_loc) - Vector((0.0, 0.0, 0.3))).length)
+        # 相机 → 主体方向
+        target = Vector((0.0, 0.0, 0.30))
+        d = Vector(base_loc) - target
+        for f, k in ((f_a, start_scale), (f_b, end_scale)):
+            loc = target + d * (1.0 / k)
+            cam.location = tuple(loc)
+            cam.keyframe_insert("location", frame=self.to_scene_frame(f))
+            if cam.data.dof.use_dof:
+                cam.data.dof.focus_distance = base_focus / k
+                cam.data.dof.keyframe_insert("focus_distance",
+                                            frame=self.to_scene_frame(f))
+        if ease:
+            for fc in cam.animation_data.action.fcurves:
+                for kp in fc.keyframe_points:
+                    kp.interpolation = "BEZIER"
 
     def rgb_lights(self, key=1400, fill=260, rim=520):
         """三点光：主光 / 补光 / 轮廓光。单个面内要出现明暗梯度，靠的是侧光。"""
@@ -791,7 +871,7 @@ class TimedScene:
         # ⚠ 字幕必须落在**景深焦平面**上。写死「眼前 1 单位」在 f/1.8 的 3D 镜头里
         #   会被散景糊到不可读（实测字幕离焦 4.6 单位、散景半径 > 8px）。
         #   用 focus_distance 当字幕平面，字幕与主体同样清晰。
-        depth = (cam.data.dof.focus_distance if cam.data.dof.use_dof else 1.0)
+        depth = self._billboard_depth(cam, row=projection.SUBTITLE_BASELINE_PX)
         # ⚠ em 框中心 = 屏幕行 663 就是**对的那一行**，不要再 +4 补偿。
         #   实测（挂相机、size 由 INK_SUBTITLE 反算）：
         #     em_row 663 → CJK 637-681、含拉丁 644-688（全在 637-690 带内）
@@ -801,7 +881,9 @@ class TimedScene:
         #   两者不能混用。
         em_row = projection.SUBTITLE_BASELINE_PX
         sub_size = style.INK_SUBTITLE / (projection.INK_RATIO_CJK * f_px / depth)
-        sub_x, sub_y = 0.0, (projection.H / 2.0 - em_row) / f_px
+        # ⚠ y 必须按 depth 缩放：row = H/2 − f_px·y/depth ⇒ y = depth·(H/2−row)/f_px。
+        #   漏乘 depth 时字幕落 row≈404（实测）而不是 663。
+        sub_x, sub_y = 0.0, depth * (projection.H / 2.0 - em_row) / f_px
 
         # 本场景覆盖的全片帧区间（多场景拼接时由 .frame_offsets.json 给出）
         a, b = self.frame_span or (1, tl.total_frames)
@@ -824,8 +906,13 @@ class TimedScene:
             # 相机局部空间里 XY 平面已正对视线，**不需要** rotation；
             # 白层必须自发光——字幕离相机只有 1 单位（世界 y≈−6），
             # 场景面光在 (3,−2,5) 照不到，不发光就是全黑不可见（OB07 实测）。
+            # ⚠ text() 在 text_add 时就把 loc 写进 object，随后 parent 会把
+            #   「当前位置」当世界坐标算 parent_inverse —— 但 text_add 的 loc
+            #   又被 apply 成 mesh 变换，两次叠加导致字幕落到画面外
+            #   （实测 sub_0 世界 (0,−1.3,−5.8)、屏幕 row 1396）。
+            #   修法：建完先归零 location，再设父级，最后赋局部坐标。
             ob = self.text(sb.text, name=f"sub_{len(made)}",
-                           loc=(sub_x, sub_y, -depth), size=sub_size,
+                           size=sub_size,
                            color=style.WHITE, emission=style.WHITE,
                            emission_strength=style.EMISSION_MAX_WHITE / 2.0)
             ob.data.align_x = "CENTER"
@@ -836,14 +923,15 @@ class TimedScene:
             #   外扩 1.3px、下移 3px 已经吃进笔画缝，黑字从缝里透出来，
             #   看起来像字幕重影（实测 2x 放大可见）。
             shadow = self.text(sb.text, name=f"sub_{len(made)}_sh",
-                               loc=(sub_x, sub_y, -(depth + 0.02)),
                                size=sub_size, color=style.BLACK)
             shadow.data.align_x = "CENTER"
             shadow.data.align_y = "CENTER"
-            for o in (ob, shadow):
+            for o, dz in ((ob, 0.0), (shadow, 0.02)):
                 o.rotation_euler = (0.0, 0.0, 0.0)
+                o.location = (0.0, 0.0, 0.0)      # 先归零，见上方注释
                 o.parent = cam
                 o.matrix_parent_inverse.identity()
+                o.location = (sub_x, sub_y, -(depth + dz))
                 # hide_render 只管最终渲染，视口（Blender GUI / OpenGL 预演）
                 # 认的是 hide_viewport —— 只打 hide_render 时，打开 .blend
                 # 会看到**全片所有字幕块同时叠在画面上**（实测 OB03 视口
